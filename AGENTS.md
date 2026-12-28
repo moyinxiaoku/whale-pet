@@ -23,6 +23,7 @@
 - **MINOR +1**：新增向后兼容的用户可见功能、交互或素材，PATCH 归零（例如 `1.1.0`）。
 - **MAJOR +1**：不兼容的改动，例如删除或改变已有操作方式、文件布局或配置约定（例如 `2.0.0`）。
 - 每次递增只选其中一级，不能跳号；v1.0.0 是首个基线版本。
+- **默认规则（v1.5.1 起）**：除非用户特别强调，每次更新只递增 PATCH（版本号加 `0.0.1`）；不要主动升 MINOR 或 MAJOR。用户明确要求跳跃版本号时以用户为准。
 
 ## 发布操作清单
 
@@ -43,6 +44,8 @@
 - 本机运行入口：桌面快捷方式 **大肥鱼桌宠** 指向安装副本 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe`。因为 `D:\Doubao` 带 Low 完整性标签，从该工作区的 `dist` 直接运行会导致回收站失效（API 成功但文件被永久删除）；重新构建后请把新的 `dist\大肥鱼桌宠.exe` 复制覆盖安装副本并重启，不要改回直接运行 `dist`。
 - 缩放偏好只保存在 `HKCU\Software\DaFeiYuPet\Zoom`（DWORD，50–200，默认 100），自动卖萌开关同键下的 `Auto`（DWORD，0/1，默认 1），白板五只瓷碟音乐键的当前播放源同键下的 `MusicSource`（字符串 `netease` 或 `qq`，默认 `netease`）；改动缩放/自动/音乐源逻辑时不要新增配置文件或联网同步。仅调整文档/版本时不必重建 exe；如果改了 `web/`（页面、模型、素材、vendor）、`src/`、`scripts/` 或 `tools/build.ps1`，必须重建 exe、重新安装副本并实测，更新 README 中的大小与 SHA-256；改动了交互或视觉后最好同时更新 `docs/preview.png`、`docs/gallery.jpg` 与 CHANGELOG，让 README 与 Release 附件保持同步。
 - 音乐控制键（v1.5.0 起是白板桌上的五只瓷碟）不新增常驻进程、不联网：网易云音乐通过 `cloudmusic.exe --webcmd=...` 发送命令并读取其本地 `cloudmusic.elog` 尾部状态；QQ 音乐通过 Windows SMTC 控制，`scripts/qq_media.ps1` 是内嵌进 exe、运行时按需解压到 `%LOCALAPPDATA%\DaFeiYuPet\` 的纯 ASCII 辅助脚本，每次查询/操作约 0.8 秒，不轮询。启动与命令期间必须让目标客户端窗口保持最小化（冷启动用最小化方式，并用保护线程在命令后保持最小化、恢复先前前台窗口），不得弹出或恢复客户端主窗；不要把某一平台的媒体键方案套到另一平台。
+- 离开桌面休眠（v1.5.1 起）：锁屏/断开或空闲超过阈值（默认 300 秒）时，宿主先调用页面 `sleep` 停掉 ticker、隐藏 WebView2、隐藏窗体并 `TrySuspendAsync`；恢复时 `Resume`、显示 WebView2 与窗体并调用 `wake` 补偿计时。测试可用环境变量 `WHALE_PET_IDLE_PAUSE_SECONDS`（0 关闭空闲休眠，仅测试用，不要写进安装入口或用户偏好）；改动这段逻辑时不要修改用户 HKCU 里的缩放/自动卖萌/音乐源偏好。
+- 文件与文件夹删除（v1.5.1 起）：拖放同时接受文件与文件夹；删除沿用 `Microsoft.VisualBasic.FileIO` 的回收站语义（目录用 `DeleteDirectory`，文件用 `DeleteFile`），只允许在普通完整性安装副本里执行，不能改回永久删除，也不能在 `D:\Doubao` 的 Low 完整性目录直接运行。
 - 白板桌恢复约束：模型自带白板是 `Part18`（父部件 `Part35` 桌布），旧快捷图标组是 `Part114`（父部件 `Part112` 按键）；常隐部件列表只能隐藏 `Part114`/`Part122`/`Part123`/`Part10`/`Part15`/`Part37` 等，不能隐藏 `Part35`/`Part112`/`Part18`，否则白板会消失。桌面巴菲 `Part109` 要保留；`Part119`/`Part121`/`Part162` 是动作道具，不能进常隐列表。
 - Live2D 许可边界：`web/model/**` 是 CC BY-NC-SA 4.0（上善无形 → ZipZipPipe → 氵六青），`web/vendor/live2d-vendor.js` 来自 A8Chann（代码 MIT），`web/vendor/live2dcubismcore.min.js` 是 Live2D Inc. 的专有 Redistributable Code（仅可整体随应用分发，不得改许可或拆出单独售卖）；不要把这些文件错误标注为 MIT；不要新增未经授权的模型、贴图或动作。
 - 仓库是公开的：README 保留了“仅供个人非商业使用、角色与插画版权归原作者”的说明；不要新增未经授权的素材，也不要擅自更改许可声明。

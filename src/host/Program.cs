@@ -1,4 +1,4 @@
-// 大肥鱼桌宠 v1.5.0 host
+// 大肥鱼桌宠 v1.5.1 host
 // A tiny WinForms + WebView2 shell around the real Live2D c_0120 pet in web/.
 // The WebView2 SDK assemblies, native loader and web assets are embedded into the
 // single exe by tools/build.ps1; on first launch they are unpacked to LocalAppData.
@@ -46,7 +46,7 @@ namespace DaFeiYuPet
 
     internal static class Program
     {
-        internal const string Version = "1.5.0";
+        internal const string Version = "1.5.1";
         internal const string MutexName = "Local\\DaFeiYuPet.SingleInstance";
         internal const string AppTitle = "大肥鱼桌宠";
 
@@ -275,6 +275,18 @@ namespace DaFeiYuPet
         private int dragTick;
         private bool musicBusy;
         private string musicSource = "netease";
+        private System.Windows.Forms.Timer awayTimer;
+        private bool webInitStarted;
+        private bool idlePauseEnabled = true;
+        private int idleThresholdSec = 300;
+        private long idleThresholdMs = 300000;
+        private DateTime idleGraceUtc = DateTime.MinValue;
+        private bool awayBySession;
+        private bool awaySleeping;
+        private bool awayApplied;
+        private bool awayBusy;
+        private string awaySleepReason = "";
+        private string awayWakeReason = "";
 
         [DllImport("user32.dll")]
         private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
@@ -349,6 +361,17 @@ namespace DaFeiYuPet
         private static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+        [DllImport("user32.dll")]
+        private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        private static extern bool WTSRegisterSessionNotification(IntPtr hWnd, int dwFlags);
+        [DllImport("wtsapi32.dll")]
+        private static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+        private const int WM_WTSSESSION_CHANGE = 0x02B1;
+        private const int WTS_CONSOLE_CONNECT = 1, WTS_CONSOLE_DISCONNECT = 2, WTS_REMOTE_CONNECT = 3, WTS_REMOTE_DISCONNECT = 4;
+        private const int WTS_SESSION_LOGON = 5, WTS_SESSION_LOGOFF = 6, WTS_SESSION_LOCK = 7, WTS_SESSION_UNLOCK = 8;
 
         public PetForm(string[] args)
         {
@@ -370,6 +393,16 @@ namespace DaFeiYuPet
             if (dpi > 3f) dpi = 3f;
 
             LoadSettings();
+            string idleEnv = Environment.GetEnvironmentVariable("WHALE_PET_IDLE_PAUSE_SECONDS");
+            int idleArg;
+            if (!string.IsNullOrEmpty(idleEnv) && int.TryParse(idleEnv, out idleArg))
+            {
+                if (idleArg < 0) idleArg = 0;
+                if (idleArg > 86400) idleArg = 86400;
+                idleThresholdSec = idleArg;
+            }
+            idlePauseEnabled = idleThresholdSec > 0;
+            idleThresholdMs = idleThresholdSec * 1000L;
             ComputeSize();
             SetInitialLocation();
             Program.Log("startup dpi=" + dpi + " size=" + Size.Width + "x" + Size.Height + " loc=" + Location.X + "," + Location.Y + " screen=" + Screen.PrimaryScreen.WorkingArea);
@@ -395,10 +428,19 @@ namespace DaFeiYuPet
                 ChangeWindowMessageFilterEx(this.Handle, 0x0049, 1, IntPtr.Zero);
             }
             catch { }
+            try
+            {
+                if (!WTSRegisterSessionNotification(this.Handle, 0)) Program.Log("wts register failed err=" + Marshal.GetLastWin32Error());
+            }
+            catch (Exception ex) { Program.Log("wts register: " + ex.Message); }
 
             dragTimer = new System.Windows.Forms.Timer();
             dragTimer.Interval = 15;
             dragTimer.Tick += delegate { OnDragTick(); };
+            awayTimer = new System.Windows.Forms.Timer();
+            awayTimer.Interval = 1000;
+            awayTimer.Tick += delegate { OnAwayTick(); };
+            awayTimer.Start();
 
             BuildMenu();
             tray = new NotifyIcon();
@@ -408,15 +450,23 @@ namespace DaFeiYuPet
             tray.Visible = true;
             tray.MouseClick += delegate(object s, MouseEventArgs e)
             {
+                if (awaySleeping) WakeNow("tray");
                 if (e.Button == MouseButtons.Left) SendCmd("greet");
                 else if (e.Button == MouseButtons.Right) { UpdateChecks(); menu.Show(Cursor.Position); }
             };
-            menu.Opening += delegate { UpdateChecks(); };
+            menu.Opening += delegate { if (awaySleeping) WakeNow("menu"); UpdateChecks(); };
 
-            Shown += async delegate { await InitWeb(); };
+            Shown += async delegate
+            {
+                if (webInitStarted) return;
+                webInitStarted = true;
+                await InitWeb();
+            };
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
                 closing = true;
+                if (awayTimer != null) awayTimer.Stop();
+                try { WTSUnRegisterSessionNotification(this.Handle); } catch { }
                 StopDrag();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
                 try { if (core != null) core.WebMessageReceived -= OnWebMessage; } catch { }
@@ -425,6 +475,7 @@ namespace DaFeiYuPet
             {
                 try { icon.Dispose(); } catch { }
                 try { if (controller != null) controller.Close(); } catch { }
+                try { if (awayTimer != null) awayTimer.Dispose(); } catch { }
                 try { if (dcompVisual != null) Marshal.ReleaseComObject(dcompVisual); } catch { }
                 try { if (dcompTarget != null) Marshal.ReleaseComObject(dcompTarget); } catch { }
                 try { if (dcomp != null) Marshal.ReleaseComObject(dcomp); } catch { }
@@ -445,6 +496,7 @@ namespace DaFeiYuPet
             }
         }
         protected override void OnPaintBackground(PaintEventArgs e) { }
+        protected override bool ShowWithoutActivation { get { return true; } }
 
         private void ForwardMouse(CoreWebView2MouseEventKind kind, int keys, int data, Point pt)
         {
@@ -457,6 +509,10 @@ namespace DaFeiYuPet
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_WTSSESSION_CHANGE)
+            {
+                try { HandleSessionChange((int)m.WParam.ToInt64()); } catch { }
+            }
             if (controller != null && core != null && m.Msg >= 0x0200 && m.Msg <= 0x020E)
             {
                 long lp = m.LParam.ToInt64();
@@ -716,6 +772,7 @@ namespace DaFeiYuPet
                 {
                     case "ready":
                         webReady = true;
+                        idleGraceUtc = DateTime.UtcNow.AddMilliseconds(idleThresholdMs);
                         Program.Log("page ready");
                         if (!autoOn) SendAuto();
                         UpdateChecks();
@@ -762,6 +819,182 @@ namespace DaFeiYuPet
                 }
             }
             catch (Exception ex) { Program.Log("message: " + ex.Message); }
+        }
+
+        /* ----------------------- away / sleep (v1.5.1) ----------------------- */
+        private static int GetIdleSeconds()
+        {
+            try
+            {
+                LASTINPUTINFO lii = new LASTINPUTINFO();
+                lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+                if (GetLastInputInfo(ref lii))
+                {
+                    uint idle = unchecked((uint)Environment.TickCount - lii.dwTime);
+                    return (int)(idle / 1000u);
+                }
+            }
+            catch { }
+            return 0;
+        }
+
+        private void HandleSessionChange(int reason)
+        {
+            bool away = reason == WTS_SESSION_LOCK || reason == WTS_CONSOLE_DISCONNECT || reason == WTS_REMOTE_DISCONNECT || reason == WTS_SESSION_LOGOFF;
+            bool back = reason == WTS_SESSION_UNLOCK || reason == WTS_CONSOLE_CONNECT || reason == WTS_REMOTE_CONNECT || reason == WTS_SESSION_LOGON;
+            Program.Log("wts session change reason=" + reason);
+            if (away)
+            {
+                awayBySession = true;
+                RequestAwaySleep("session-" + reason);
+            }
+            else if (back)
+            {
+                awayBySession = false;
+                idleGraceUtc = DateTime.UtcNow.AddMilliseconds(idleThresholdMs);
+                RequestAwayWake("session-" + reason);
+            }
+        }
+
+        private void WakeNow(string reason)
+        {
+            awayBySession = false;
+            idleGraceUtc = DateTime.UtcNow.AddMilliseconds(idleThresholdMs);
+            if (awaySleeping) RequestAwayWake(reason);
+        }
+
+        private void OnAwayTick()
+        {
+            if (closing || IsDisposed || !webReady) return;
+            if (awayBySession)
+            {
+                if (!awaySleeping) RequestAwaySleep("session");
+                return;
+            }
+            if (!idlePauseEnabled)
+            {
+                if (awaySleeping) RequestAwayWake("idle-disabled");
+                return;
+            }
+            if (awaySleeping)
+            {
+                if (GetIdleSeconds() < idleThresholdSec) RequestAwayWake("activity");
+                return;
+            }
+            if (DateTime.UtcNow < idleGraceUtc) return;
+            int idle = GetIdleSeconds();
+            if (idle >= idleThresholdSec) RequestAwaySleep("idle-" + idle + "s");
+        }
+
+        private void RequestAwaySleep(string reason)
+        {
+            if (closing || IsDisposed || !webReady || awaySleeping) return;
+            awaySleeping = true;
+            awaySleepReason = reason;
+            Program.Log("away sleep request: " + reason + " idle=" + GetIdleSeconds() + "s");
+            EnsureAwayLoop();
+        }
+
+        private void RequestAwayWake(string reason)
+        {
+            if (!awaySleeping) return;
+            awaySleeping = false;
+            awayWakeReason = reason;
+            Program.Log("away wake request: " + reason);
+            EnsureAwayLoop();
+        }
+
+        private void EnsureAwayLoop()
+        {
+            if (awayBusy) return;
+            awayBusy = true;
+            ProcessAwayLoop();
+        }
+
+        private async void ProcessAwayLoop()
+        {
+            try
+            {
+                while (awaySleeping != awayApplied)
+                {
+                    if (awaySleeping)
+                    {
+                        await ApplyAwaySleepAsync();
+                        awayApplied = true;
+                    }
+                    else
+                    {
+                        await ApplyAwayWakeAsync();
+                        awayApplied = false;
+                    }
+                }
+            }
+            catch (Exception ex) { Program.Log("away loop: " + ex.Message); }
+            finally
+            {
+                awayBusy = false;
+                if (!closing && awaySleeping != awayApplied) EnsureAwayLoop();
+            }
+        }
+
+        private async System.Threading.Tasks.Task ApplyAwaySleepAsync()
+        {
+            Program.Log("away enter: " + awaySleepReason);
+            try
+            {
+                StopDrag();
+                if (menu != null) menu.Hide();
+                if (dropMenu != null) dropMenu.Hide();
+            }
+            catch { }
+            if (webReady && core != null && controller != null)
+            {
+                try { await core.ExecuteScriptAsync("window.pet && window.pet.sleep && window.pet.sleep();"); }
+                catch (Exception ex) { Program.Log("away sleep js: " + ex.Message); }
+                try { controller.IsVisible = false; }
+                catch (Exception ex) { Program.Log("away sleep hide web: " + ex.Message); }
+            }
+            try { Hide(); } catch { }
+            if (webReady && core != null)
+            {
+                try
+                {
+                    System.Threading.Tasks.Task<bool> suspend = core.TrySuspendAsync();
+                    System.Threading.Tasks.Task done = await System.Threading.Tasks.Task.WhenAny(suspend, System.Threading.Tasks.Task.Delay(1500));
+                    if (done == suspend)
+                        Program.Log("away suspended ok=" + suspend.Result + " isSuspended=" + core.IsSuspended);
+                    else
+                        Program.Log("away suspend timeout");
+                }
+                catch (Exception ex) { Program.Log("away suspend: " + ex.Message); }
+            }
+            try { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); } catch { }
+        }
+
+        private async System.Threading.Tasks.Task ApplyAwayWakeAsync()
+        {
+            Program.Log("away leave: " + awayWakeReason);
+            try { Show(); } catch (Exception ex) { Program.Log("away show: " + ex.Message); }
+            try
+            {
+                if (core != null && core.IsSuspended)
+                {
+                    core.Resume();
+                    Program.Log("away resumed");
+                }
+            }
+            catch (Exception ex) { Program.Log("away resume: " + ex.Message); }
+            try { if (controller != null) controller.IsVisible = true; } catch (Exception ex) { Program.Log("away show web: " + ex.Message); }
+            try
+            {
+                if (webReady && core != null)
+                {
+                    await System.Threading.Tasks.Task.Delay(80);
+                    await core.ExecuteScriptAsync("window.pet && window.pet.wake && window.pet.wake();");
+                }
+            }
+            catch (Exception ex) { Program.Log("away wake js: " + ex.Message); }
+            Program.Log("away awake");
         }
 
         private void BeginDrag()
@@ -948,7 +1181,7 @@ namespace DaFeiYuPet
                 Program.AppTitle + " v" + Program.Version + "\r\n\r\n" +
                 "用真实的 DS鲸鱼娘 c_0120 Live2D 模型做成的小桌宠。\r\n" +
                 "7 个动作、33 个表情/装扮；点她、拖她、Ctrl+滚轮缩放。白板桌上的五只白瓷小碟可以切歌和控制网易云 / QQ 音乐。\r\n" +
-                "拖文件给她可以打开或“吃掉”（送进回收站）；右键她或者托盘图标可以打开菜单。\r\n\r\n" +
+                "拖文件或文件夹给她可以打开，或“吃掉”（送进回收站）；锁屏或离开桌面 5 分钟后她会暂停休眠，回来自动醒来。右键她或者托盘图标可以打开菜单。\r\n\r\n" +
                 "模型：上善无形 → ZipZipPipe → 氵六青（Live2D 绑定）\r\n" +
                 "模型许可：CC BY-NC-SA 4.0（署名 · 非商业 · 相同方式共享）\r\n" +
                 "运行壳与界面：MIT；Live2D Cubism Core © Live2D Inc.（Redistributable Code）；WebView2 © Microsoft。\r\n" +
@@ -1604,7 +1837,7 @@ namespace DaFeiYuPet
                 string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (paths == null) return null;
                 List<string> files = new List<string>();
-                foreach (string p in paths) { try { if (File.Exists(p)) files.Add(p); } catch { } }
+                foreach (string p in paths) { try { if (File.Exists(p) || Directory.Exists(p)) files.Add(p); } catch { } }
                 return files.ToArray();
             }
             catch { return null; }
@@ -1636,7 +1869,7 @@ namespace DaFeiYuPet
             string[] files = GetFilesFromDrag(e);
             if (files == null || files.Length == 0)
             {
-                SendNotice("文件夹我可吃不下…拖文件给我吧～");
+                SendNotice("拖文件或文件夹给我吧～");
                 return;
             }
             ShowDropMenu(files);
@@ -1646,7 +1879,15 @@ namespace DaFeiYuPet
         {
             if (dropMenu != null) { try { dropMenu.Hide(); } catch { } dropMenu = null; }
             ContextMenuStrip menu = MakeMenu();
-            string countText = files.Length > 1 ? ("这 " + files.Length + " 个文件") : ("「" + ShortName(AggregateName(files)) + "」");
+            string countText;
+            if (files.Length > 1)
+            {
+                int dirs = 0;
+                foreach (string p in files) { try { if (Directory.Exists(p)) dirs++; } catch { } }
+                string noun = dirs == 0 ? "文件" : (dirs == files.Length ? "文件夹" : "文件和文件夹");
+                countText = "这 " + files.Length + " 个" + noun;
+            }
+            else countText = "「" + ShortName(AggregateName(files)) + "」";
             menu.Items.Add(MakeItem("📂 打开 " + countText, delegate { Program.Log("drop menu: open"); menu.Hide(); OpenFilesAsync(files); }));
             menu.Items.Add(MakeItem("🍚 删除 " + countText + "（送进回收站，喂大肥鱼）", delegate { Program.Log("drop menu: delete"); menu.Hide(); DeleteFilesAsync(files); }));
             // Never dispose a ToolStripDropDown synchronously from its own
@@ -1696,7 +1937,7 @@ namespace DaFeiYuPet
                     string f = files[i];
                     try
                     {
-                        if (!File.Exists(f)) { failed++; if (err == "") err = "文件已经不见啦"; continue; }
+                        if (!File.Exists(f) && !Directory.Exists(f)) { failed++; if (err == "") err = "文件或文件夹已经不见啦"; continue; }
                         ProcessStartInfo psi = new ProcessStartInfo();
                         psi.FileName = f;
                         psi.UseShellExecute = true;
@@ -1710,7 +1951,7 @@ namespace DaFeiYuPet
                     }
                 }
                 string msg = "";
-                if (ok == 0) msg = "打不开这个文件呢…" + (err != "" ? ("（" + err + "）") : "");
+                if (ok == 0) msg = "打不开这个呢…" + (err != "" ? ("（" + err + "）") : "");
                 else if (failed > 0) msg = "有 " + failed + " 个没打开…";
                 Program.Log("open done ok=" + ok + " failed=" + failed + " err=" + err);
                 PostOpenResult(ok > 0, ok, msg);
@@ -1762,7 +2003,7 @@ namespace DaFeiYuPet
             Program.Log("delete start n=" + files.Length);
             if (IsLowIntegrity())
             {
-                SendNotice("我现在待在一个受限的文件夹里，没法把文件放进回收站…先把我装到普通目录吧！");
+                SendNotice("我现在待在一个受限的文件夹里，没法把东西放进回收站…先把我装到普通目录吧！");
                 return;
             }
             ThreadPool.QueueUserWorkItem(delegate
@@ -1780,9 +2021,13 @@ namespace DaFeiYuPet
                         string f = files[i];
                         try
                         {
-                            if (!File.Exists(f)) { failed++; continue; }
-                            FileSystem.DeleteFile(f, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.DoNothing);
-                            if (File.Exists(f)) failed++;
+                            bool isDir = Directory.Exists(f);
+                            if (!isDir && !File.Exists(f)) { failed++; continue; }
+                            if (isDir)
+                                FileSystem.DeleteDirectory(f, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.DoNothing);
+                            else
+                                FileSystem.DeleteFile(f, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.DoNothing);
+                            if (File.Exists(f) || Directory.Exists(f)) failed++;
                             else count++;
                         }
                         catch (Exception ex)
@@ -1799,7 +2044,7 @@ namespace DaFeiYuPet
                 if (count == 0) failed = files.Length;
                 else failed = files.Length - count;
                 string msg = "";
-                if (count == 0) msg = "这个文件我吃不动诶…" + (err != "" ? ("（" + err + "）") : "");
+                if (count == 0) msg = "这个东西我吃不动诶…" + (err != "" ? ("（" + err + "）") : "");
                 bool ok = count > 0;
                 Program.Log("delete done count=" + count + " failed=" + failed + " err=" + err);
                 if (closing || IsDisposed) return;

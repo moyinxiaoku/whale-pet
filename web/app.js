@@ -1,4 +1,4 @@
-/* 大肥鱼桌宠 v1.5.0 · Live2D c_0120 控制器
+/* 大肥鱼桌宠 v1.5.1 · Live2D c_0120 控制器
    模型：DS鼠控版「大肥鱼」 c_0120（CC BY-NC-SA 4.0，非商业同人）
    Cubism Core 已随 web/vendor/live2dcubismcore.min.js 本地打包，运行时不联网。 */
 (function () {
@@ -17,7 +17,7 @@
   var info = window.__info = {
     ready: false, error: null, motions: [], expressions: [],
     width: 0, height: 0, sourceW: 0, sourceH: 0, action: null, hold: null,
-    eating: false, auto: true, autoFast: false, music: null
+    eating: false, auto: true, autoFast: false, music: null, sleeping: false
   };
 
   window.addEventListener('error', function (e) {
@@ -119,7 +119,7 @@
 
   var state = {
     ready: false, app: null, model: null, core: null, idx: {}, expParams: {}, expFiles: {}, exprNames: [],
-    motionNames: [], action: null, hold: null, eating: false, eatingBusyUntil: 0,
+    motionNames: [], action: null, hold: null, eating: false, eatingBusyUntil: 0, sleeping: false, pausedAt: 0,
     auto: true, autoFast: false, nextAuto: 0, lastAuto: '', pointerDown: false, dragging: false,
     speechTimer: 0, reactTimer: 0, eatTimers: [], eatCount: 0, eatFirst: '', eatFails: 0,
     lastClickAt: 0, autoStarted: 0, startedAt: 0, partIdx: []
@@ -184,7 +184,7 @@
     bubble.classList.remove('on');
   }
   function showBubble(text, ms) {
-    if (!text) return;
+    if (!text || state.sleeping) return;
     clearTimeout(state.speechTimer);
     bubbleText.textContent = text;
     bubble.classList.add('on');
@@ -213,7 +213,7 @@
   }
 
   function startAction(name, isAuto) {
-    if (!state.ready || state.eating || state.dragging) return false;
+    if (!state.ready || state.sleeping || state.eating || state.dragging) return false;
     var cfg = ACTION_CFG[name];
     if (!cfg) return false;
     if (state.action && state.action.name === name) return true;
@@ -241,7 +241,7 @@
 
   function applyExpression(name, opts) {
     opts = opts || {};
-    if (!state.ready || state.eating) return false;
+    if (!state.ready || state.sleeping || state.eating) return false;
     if (!name || name === '默认' || name === '原样' || name === '恢复原样') {
       cancelHold(true);
       if (!opts.silent) showBubble(pick(['变回原样啦～', '嗯哼，清清爽爽！', '好，这样就自在了。']), 2200);
@@ -272,19 +272,19 @@
   function finishEatBubble() {
     var n = state.eatCount, name = state.eatFirst, fails = state.eatFails;
     var msg;
-    if (n > 1) msg = '啊呜啊呜～' + n + ' 个坏文件都被我吃进回收站啦！真香～';
+    if (n > 1) msg = '啊呜啊呜～' + n + ' 个坏东西都被我吃进回收站啦！真香～';
     else msg = '啊呜～「' + shortName(name) + '」已经进回收站啦，真香！';
     if (fails > 0) msg += ' 还有 ' + fails + ' 个太硬了没吃动…';
     showBubble(msg, 4600);
   }
 
   function shortName(name) {
-    name = String(name || '坏文件');
+    name = String(name || '坏东西');
     return name.length > 14 ? (name.slice(0, 7) + '…' + name.slice(-5)) : name;
   }
 
   function startEat(count, first, fails, msg) {
-    if (!state.ready) return;
+    if (!state.ready || state.sleeping) return;
     stopActionSilent();
     cancelHold(false);
     hideBubble();
@@ -315,33 +315,35 @@
     }, 5300));
   }
 
-  /* 由宿主在删除操作结束后调用：ok=是否至少有文件成功；fails=失败数量；msg=错误说明 */
+  /* 由宿主在删除操作结束后调用：ok=是否至少有东西成功；fails=失败数量；msg=错误说明 */
   function onDeleteResult(ok, count, first, fails, msg) {
+    if (state.sleeping) return;
     if (ok && count > 0) {
       startEat(count, first, fails || 0, null);
     } else {
       hideBubble();
-      showBubble(msg || '这个文件我吃不动诶…', 3800);
+      showBubble(msg || '这个东西我吃不动诶…', 3800);
     }
   }
   function onOpenResult(ok, count, msg) {
+    if (state.sleeping) return;
     if (ok) {
       var text = count > 1 ? ('打开啦～一共 ' + count + ' 个，慢慢看哦！') : pick(['好耶，打开啦～', '这就帮你打开！', '打开啦，看看是什么～']);
       showBubble(text, 2800);
     } else {
-      showBubble(msg || '打不开这个文件呢…', 3800);
+      showBubble(msg || '打不开这个呢…', 3800);
     }
   }
 
   /* 点击 / 招呼：说话 + 小幅弹跳 + 偶尔的小表情 */
   function react(kind) {
-    if (!state.ready || state.eating) return;
+    if (!state.ready || state.sleeping || state.eating) return;
     if (state.pointerDown) return;
     var phrase;
     if (kind === 'tray') phrase = pick(['我在这儿呢～', '鼠标在叫我吗？我在这里！', '嘿嘿，找到我啦～']);
     else if (kind === 'home') phrase = pick(['回到角落啦，我乖乖待着～', '还是这里最舒服～']);
     else if (kind === 'greet') phrase = pick(['嗨～今天也请多关照！', '大肥鱼来啦！想我了没～', '我回来啦～今天也一起玩吧！']);
-    else if (kind === 'file') phrase = pick(['有文件要给我吗？拖过来吧～', '拖一个文件给我，我可以帮你打开或者吃掉它！']);
+    else if (kind === 'file') phrase = pick(['有文件或文件夹要给我吗？拖过来吧～', '拖文件或文件夹给我，我可以帮你打开或者吃掉它！']);
     else {
       var now = performance.now();
       phrase = (now - state.lastClickAt < 2500) ? pick(['哈哈，好痒呀！', '再戳我要鼓起脸啦！', '讨厌啦，人家会害羞的…']) : pick(PHRASES);
@@ -370,6 +372,7 @@
   function setAuto(on) {
     state.auto = !!on;
     info.auto = state.auto;
+    if (state.sleeping) return;
     if (state.auto) {
       state.nextAuto = performance.now() + rand(state.autoFast ? 1200 : 10000, state.autoFast ? 1800 : 16000);
       showBubble('好耶，我自己找点乐子啦～', 2200);
@@ -384,9 +387,49 @@
     state.nextAuto = performance.now() + 1400;
   }
   function setDropHover(on) {
+    if (state.sleeping) on = false;
     if (state.eating) on = false;
     document.body.classList.toggle('dropping', !!on);
     if (on) hideBubble();
+  }
+
+  /* v1.5.1：用户锁屏 / 离开桌面时，宿主先调用 sleep() 停掉渲染与定时器，
+     再把 WebView2 隐藏并挂起；回来后调用 wake() 从暂停点继续计时。 */
+  function sleepPet() {
+    if (!state.ready || state.sleeping) return false;
+    state.sleeping = true;
+    info.sleeping = true;
+    state.pausedAt = performance.now();
+    try {
+      stopActionSilent();
+      cancelHold(false);
+      hideBubble();
+      clearTimeout(state.reactTimer);
+      clearEatTimers();
+      clearTimeout(state.eatDoneTimer);
+      state.eatDoneTimer = 0;
+      state.eating = false;
+      info.eating = false;
+      state.pointerDown = false;
+      state.dragging = false;
+      document.body.classList.remove('eating', 'react', 'dragging', 'dropping');
+      if (riceScene) riceScene.classList.remove('show', 'leaving');
+      if (state.app && state.app.ticker) state.app.ticker.stop();
+    } catch (e) {}
+    return true;
+  }
+  function wakePet() {
+    if (!state.sleeping) return false;
+    state.sleeping = false;
+    info.sleeping = false;
+    var now = performance.now();
+    if (state.pausedAt) {
+      state.startedAt += now - state.pausedAt;
+      state.pausedAt = 0;
+    }
+    state.nextAuto = now + rand(14000, 24000);
+    try { if (state.app && state.app.ticker) state.app.ticker.start(); } catch (e) {}
+    return true;
   }
 
   /* ------------------------- 主启动 ------------------------- */
@@ -532,7 +575,7 @@
         var now = performance.now();
         var dt = Math.min(0.1, (now - last) / 1000);
         last = now;
-        if (!state.ready) return;
+        if (!state.ready || state.sleeping) return;
         try {
           model.internalModel.update(dt * 1000, now - state.startedAt);
 
@@ -701,6 +744,7 @@
     home: function () { react('home'); },
     notice: function (text) { showBubble(String(text || ''), 3400); return true; },
     idle: function () {
+      if (state.sleeping) return false;
       stopActionSilent();
       cancelHold(false);
       if (!state.eating) showBubble('那我先歇一会儿啦～', 2200);
@@ -712,11 +756,13 @@
       click: function (cmd) { musicCommand(cmd); },
       state: function () { return { source: music.source, playing: music.playing, running: music.running, busy: music.busy }; }
     },
+    sleep: sleepPet,
+    wake: wakePet,
     debugState: function () {
       return {
         ready: state.ready, error: info.error, action: state.action ? state.action.name : null,
         hold: state.hold ? state.hold.name : null, holdManual: state.hold ? state.hold.manual : false,
-        eating: state.eating, auto: state.auto, autoFast: state.autoFast, nextAuto: Math.round(state.nextAuto),
+        eating: state.eating, sleeping: state.sleeping, auto: state.auto, autoFast: state.autoFast, nextAuto: Math.round(state.nextAuto),
         lastAuto: state.lastAuto, motions: state.motionNames, expressions: state.exprNames.length,
         actionUntil: state.action ? Math.round(state.action.until) : 0, now: Math.round(performance.now()),
         audioHint: '', startedAt: Math.round(state.startedAt)
@@ -748,6 +794,8 @@
           case 'react': window.pet.react(d.kind || 'file'); break;
           case 'notice': window.pet.notice(d.text || ''); break;
           case 'idle': window.pet.idle(); break;
+          case 'sleep': window.pet.sleep(); break;
+          case 'wake': window.pet.wake(); break;
           case 'dropHover': window.pet.setDropHover(!!d.on); break;
           case 'openResult': window.pet.onOpenResult(!!d.ok, d.count || 0, d.msg || ''); break;
           case 'deleteResult': window.pet.onDeleteResult(!!d.ok, d.count || 0, d.first || '', d.fails || 0, d.msg || ''); break;

@@ -2,6 +2,27 @@
 
 本项目从 v1.0.0 起，每次改动都按语义化版本发布；每个版本都对应 GitHub 上同名的 tag 与 Release。版本号规则和发布流程见 [`AGENTS.md`](AGENTS.md)。
 
+## v1.5.1 — 2026-12-28
+
+### 新增与修复
+
+- **拖入文件夹与整体回收站删除**：`GetFilesFromDrag` 现在同时接受文件与文件夹（`File.Exists` 或 `Directory.Exists`），拖入无有效项时提示“拖文件或文件夹给我吧～”。右键/拖放菜单的打开对文件夹使用资源管理器；删除对目录调用 `Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(..., UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin, UICancelOption.DoNothing)`，对整个目录连同内部内容送进回收站，仍可从回收站还原；文件继续用 `DeleteFile` 的回收站语义。气泡文案更新为“坏东西/东西”等不区分文件与文件夹的说法；删除后按 `File.Exists || Directory.Exists` 校验结果。单次上限仍为 20 项（文件和文件夹合计，文件夹按一项计）。
+- **锁屏/离开桌面自动休眠**：宿主注册 `WTSRegisterSessionNotification` 并监听 `WM_WTSSESSION_CHANGE`，收到锁屏/断开/注销通知立即休眠；另用 `GetLastInputInfo` 判断全系统键鼠空闲，默认 300 秒（启动/唤醒后有同阈值宽限期）。休眠流程：页面 `sleep` 停掉 ticker、结束动作并隐藏气泡/干饭层 → 宿主隐藏 WebView2 与窗体 → `CoreWebView2.TrySuspendAsync()`（1.5 秒超时）→ 回收一次托管内存；唤醒：`Show()` → `Resume()` → 恢复 WebView2 可见 → 页面 `wake` 补偿计时并恢复 Idle/motion ticker。`WHALE_PET_IDLE_PAUSE_SECONDS`（仅测试用，0 关闭空闲休眠）与默认 300 秒阈值互不影响锁屏事件。测试发现页面 `state` 未初始化 `sleeping` 字段会导致空闲时 `debugState` 缺字段，已补 `sleeping:false, pausedAt:0`。
+- **版本与规则**：`VERSION`、`src/host/Program.cs`（文件头、`Version`）、`web/app.js` 文件头、`tools/build.ps1` 构建注释统一升到 1.5.1；`AGENTS.md` 新增默认版本规则（除非用户特别要求，每次只递增 PATCH 即 `+0.0.1`，v1.5.1 起生效）、离开桌面休眠约定和文件/文件夹删除约定；README 更新功能、校验、资源、限制与更新记录。
+- **本轮范围**：按用户 m07994 的要求，未处理“默认不戴墨镜，由用户选择才戴上”这一项；视觉布局、音乐键与播放逻辑未改，`docs/preview.png`、`docs/gallery.jpg` 沿用 v1.5.0 的暂停态实拍。
+
+### 发布与验证
+
+- **构建**：`tools/build.ps1` 重建成功。最终 exe **4,472,832 字节**，SHA-256 `18D2F7EF1A10A89CBA96D90BF78CE2F8F21948372F1DAA776FD830EF9993B639`，web zip 3,413,371 字节；安装副本 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe` 与 dist 哈希一致，启动日志记录 `startup dpi=1.25 size=340x301 loc=1580,779` → `page ready` → `music netease query running=False playing=False`（PID 29584，正常无测试环境变量启动）。
+- **空闲休眠/唤醒实测**：安装副本以 `WHALE_PET_IDLE_PAUSE_SECONDS=7` 运行，log 记录 `away sleep request: idle-7s` → `away enter: idle-7s` → `away suspended ok=True isSuspended=True`；休眠时 `CoreWebView2.IsSuspended` 为 `True`，页面 `window.pet.debugState().sleeping` 为 `true`；鼠标活动后记录 `away wake request: activity` → `away leave: activity` → `away resumed` → `away awake`，`sleeping` 回到 `false`，`startedAt` 在休眠期间未前进、唤醒后计时补偿正常；重复循环通过。
+- **锁屏/解锁模拟实测**：用 `PostMessage(hwnd, 0x02B1, 7, 0)` / `(..., 8, 0)` 发送会话事件（本机未做真实物理锁屏），日志记录 `wts session change reason=7` → `away sleep request: session-7` → 挂起成功，窗口 `IsWindowVisible=False`；reason=8 后记录 `away leave: session-8` → `away resumed` → `away awake` → 窗口恢复可见。隐藏后 `Process.MainWindowHandle` 为 0，测试用 EnumWindows 查找窗口。
+- **文件夹回收站实测**：从普通完整性目录 `%TEMP%\whale_v151_test\dragsrc` 启动拖放助手，拖入含 `inner.txt` 与 `sub\note.txt` 的 `v151_folder_recycle`；日志 `dragenter` → `dragdrop` → `drop menu at 1652,905 size=260x56`，点击删除 (1780,947) 后 `drop menu: delete` → `delete done count=1 failed=0 err=`；原目录已消失，回收站（Shell.Application Namespace(10)）中存在 `v151_folder_recycle`。删除前未出现永久删除。
+- **文件夹打开实测**：拖入含 `readme.txt` 与 `sub` 的 `v151_folder_open`，菜单 `drop menu at 1643,905 size=269x56`；点击打开 (1777,919) 后日志 `drop menu: open` → `open done ok=1 failed=0`，Shell.Application 窗口列表出现资源管理器窗口 `C:\Users\moyin\AppData\Local\Temp\whale_v151_test\v151_folder_open`，随后手动关闭测试窗口。
+- **单文件与干饭动画回归**：`v151_single_file.txt` 拖入后点删除，日志 `delete done count=1 failed=0`，文件从原路径消失并出现在回收站；1 秒后截图（`build\v151_file_eat_crop.png`）可见“啊呜啊呜——干饭中！”气泡、大碗米饭、筷子、芭菲与白板桌，5.2 秒干饭表现正常。
+- **内存实测**：安装副本 3 个进程（宿主 + WebView2 浏览器 + 崩溃报告进程）；一次休眠前后对照为私有内存 **399.2 → 386.8 MB**、工作集 **396.5 → 385.7 MB**（约少 10–13 MB），唤醒后私有约 396.6 MB；正常稳定运行采样私有约 **399–401 MB**、工作集约 203–396 MB（工作集随系统压力波动较大）。结论是休眠主要停掉页面渲染/计时并挂起 WebView2，内存收益约 10–13 MB，不是大幅释放。
+- **回归与未测范围**：音乐控制、白板与五只瓷碟、缩放、表情/动作、拖文件删除代码路径均未改动，按用户 m07818 要求未再做放歌测试；音乐客户端当前均未运行，`MusicSource` 保持用户设置未动。测试期间用户偏好 `Zoom=70`、`Auto=0`、`MusicSource=netease` 未被改写；最终已以不带 `WHALE_PET_IDLE_PAUSE_SECONDS` / CDP 参数的方式正常启动安装副本，恢复默认 300 秒空闲阈值。真实物理锁屏/远程断开、长期休眠后的长时间稳定性未实测。
+- **资源与安装体积**：安装副本 `%LOCALAPPDATA%\Programs\whale-pet\` 约 9.43 MB / 69 个文件；仓库 `web/` 5,224,612 字节 / 67 个文件；`%LOCALAPPDATA%\DaFeiYuPet\` 本机实测约 41.2 MB / 352 个文件（WebView2 profile 会随使用增长；解压出的 `qq_media.ps1` 2,646 字节）。
+
 ## v1.5.0 — 2026-12-28
 
 ### 新增与变更

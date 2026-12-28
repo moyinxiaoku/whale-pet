@@ -1,4 +1,4 @@
-# Build v1.5.0 single-file DaFeiYuPet.exe (WinForms + WebView2 + embedded web).
+# Build v1.5.1 single-file DaFeiYuPet.exe (WinForms + WebView2 + embedded web).
 # Pure ASCII for Windows PowerShell 5.1. Tested on Windows 10/11.
 param(
     [switch]$SkipWebZip
