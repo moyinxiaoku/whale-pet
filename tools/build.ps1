@@ -6,7 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File tools\build.ps1 -RebuildAssets
 #
 # Output: dist\<DaFeiYuPet>.exe  (the Chinese file name is assembled from
-# Unicode code points below; the product name is "大肥鱼桌宠").
+# Unicode code points below; the product name means "Big Fat Fish Pet").
 param(
     [switch]$RebuildAssets
 )
@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-# Output name: 大肥鱼桌宠.exe
+# Output name: Da Fei Yu Zhuo Chong (.exe), assembled from the code points above.
 $outName = (-join [char[]](0x5927, 0x80A5, 0x9C7C, 0x684C, 0x5BA0)) + '.exe'
 $buildDir = Join-Path $root 'build'
 $distDir = Join-Path $root 'dist'
@@ -78,7 +78,7 @@ $gargs = @(
     '-o', $outExe,
     (Join-Path $root 'src\app.cpp'), $resObj,
     '-lgdiplus', '-luser32', '-lgdi32', '-lshell32',
-    '-lole32', '-luuid', '-lshlwapi', '-limm32',
+    '-lole32', '-luuid', '-lshlwapi', '-limm32', '-ladvapi32',
     '-Wl,-s'
 )
 & $gxx @gargs

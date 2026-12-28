@@ -4,5 +4,6 @@
 
 # 日志与系统杂项
 *.log
+__pycache__/
 Thumbs.db
 Desktop.ini

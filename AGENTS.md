@@ -41,4 +41,5 @@
 - 重新编译前先退出桌宠，避免 exe 被占用导致链接失败。
 - 本机 GitHub 工具（持久保留）：`C:\Users\moyin\AppData\Local\Programs\GitHubTools\git\cmd\git.exe` 和 `C:\Users\moyin\AppData\Local\Programs\GitHubTools\gh\bin\gh.exe`；登录已保存在 Windows 凭据管理器（`gh auth status` 可查），不要撤销。若登录失效，用 `gh auth login --web` 按浏览器设备码重新授权。
 - 本机运行入口：桌面快捷方式 **大肥鱼桌宠** 指向安装副本 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe`。因为 `D:\Doubao` 带 Low 完整性标签，从该工作区的 `dist` 直接运行会导致回收站失效（API 成功但文件被永久删除）；重新构建后请把新的 `dist\大肥鱼桌宠.exe` 复制覆盖安装副本并重启，不要改回直接运行 `dist`。
+- 缩放偏好只保存在 `HKCU\Software\DaFeiYuPet\Zoom`（DWORD，50–200，默认 100）；改动缩放逻辑时不要新增配置文件或联网同步。仅调整文档/版本时不必重建 exe；如果改了动作、素材或 `src/` 下任何文件，需重建 exe，并用 `python tools\make_preview.py` 重新生成预览图和动作图，让 README 与 Release 附件保持同步。
 - 仓库是公开的：README 保留了“仅供个人非商业使用、角色与插画版权归原作者”的说明；不要新增未经授权的素材，也不要擅自更改许可声明。

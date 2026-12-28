@@ -44,6 +44,9 @@ static const UINT  WM_DROP_MENU = WM_APP + 2;
 static const UINT  WM_FILE_DONE = WM_APP + 3;
 static const UINT_PTR TIMER_ID = 1;
 static const int   MAX_DROP_FILES = 20;
+static const int   ZOOM_MIN_PCT = 50;
+static const int   ZOOM_MAX_PCT = 200;
+static const int   ZOOM_STEP_PCT = 5;
 
 // "Eat a big bowl of rice" celebration (seconds). Five bites, then a happy
 // hop while the empty bowl fades out. All art is drawn procedurally in GDI
@@ -71,12 +74,23 @@ enum {
     CMD_ACT_DANCE,
     CMD_ACT_DOZE,
     CMD_ACT_PEEK,
+    CMD_ACT_HOP,
+    CMD_ACT_SWAY,
+    CMD_ACT_LOOK,
     CMD_AUTO_TOGGLE,
+    CMD_ZOOM_OUT,
+    CMD_ZOOM_IN,
+    CMD_ZOOM_50,
+    CMD_ZOOM_75,
+    CMD_ZOOM_100,
+    CMD_ZOOM_125,
+    CMD_ZOOM_150,
+    CMD_ZOOM_200,
     CMD_EXIT
 };
 
 enum ParticleType { P_STAR_GOLD = 0, P_HEART = 1, P_STAR_BLUE = 2, P_BUBBLE = 3, P_RICE = 4, P_NOTE = 5, P_ZZZ = 6 };
-enum ActionKind { ACT_NONE = 0, ACT_STRETCH, ACT_SPIN, ACT_DANCE, ACT_DOZE, ACT_PEEK };
+enum ActionKind { ACT_NONE = 0, ACT_STRETCH, ACT_SPIN, ACT_DANCE, ACT_DOZE, ACT_PEEK, ACT_HOP, ACT_SWAY, ACT_LOOK };
 
 // Pre-rendered balloon texts (1:1 with src/res/bubble_NN.png, built by make_assets.py).
 static const wchar_t* kPhrases[] = {
@@ -101,11 +115,14 @@ static const wchar_t* kPhrases[] = {
     L"一次最多吃 20 个哦～",
     L"伸个懒腰～舒服！",
     L"转圈圈～看我转！",
-    L"一起摇摆～",
+    L"音乐响起来啦～跳舞！",
     L"呼…呼…打个盹～",
     L"躲猫猫开始啦～",
     L"找到你啦！",
     L"睡饱啦～精神满满！",
+    L"蹦蹦跳跳，心情超好！",
+    L"像海草一样摇呀摇～",
+    L"左看看，右看看…",
 };
 static const int kPhraseCount = (int)(sizeof(kPhrases) / sizeof(kPhrases[0]));
 
@@ -138,7 +155,10 @@ static NOTIFYICONDATAW g_nid;
 static bool      g_topmost = true;
 static bool      g_quitting = false;
 
-static float     g_scale = 1.0f;
+static float     g_dpi = 1.0f;      // display scaling only (1.0 at 96 DPI)
+static int       g_zoomPct = 100;   // user size preference, 50..200 (%)
+static float     g_scale = 1.0f;    // g_dpi * g_zoomPct / 100
+static int       g_wheelAccum = 0;
 static int       g_winW = LOGICAL_W;
 static int       g_winH = LOGICAL_H;
 static int       g_winX = 0;
@@ -201,11 +221,25 @@ struct ActionState {
     float t = 0.0f;
     float dur = 0.0f;
     unsigned stepMask = 0;
+    bool  announce = true;   // auto actions only speak up sometimes
 };
 static ActionState g_act;
 static bool  g_autoAct = true;
 static float g_autoTimer = 11.0f;
 static bool  g_autoTest = false;
+static int   g_lastAutoKind = ACT_NONE;
+
+// Natural idle layer, always layered on top of breathing (and on most
+// actions): quick blinks and occasional slow looks to one side or the other.
+// Together with the non-harmonic breathing/sway in getPetXform() this keeps
+// her from freezing in one open-armed pose between shows.
+static float g_blinkNext = 2.6f;
+static float g_blinkT = -1.0f;
+static float g_blinkDur = 0.16f;
+static float g_glanceNext = 5.2f;
+static float g_glanceT = -1.0f;
+static float g_glanceDur = 1.8f;
+static int   g_glanceDir = 1;
 
 // File actions run on a short worker thread: ShellExecuteW / IFileOperation
 // can block for seconds (SmartScreen, slow shell extensions, AppX startup) and
@@ -276,12 +310,47 @@ static void initDpi() {
     HDC dc = GetDC(nullptr);
     int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
     if (dc) ReleaseDC(nullptr, dc);
-    g_scale = clampf((float)dpi / 96.0f, 1.0f, 2.0f);
+    g_dpi = clampf((float)dpi / 96.0f, 1.0f, 2.0f);
 }
 
 static float petHeightLog() {
     if (g_petW <= 0) return PET_W_LOG * 0.785f;
     return PET_W_LOG * (float)g_petH / (float)g_petW;
+}
+
+// The user's preferred size is stored per Windows account (one DWORD).
+// Display DPI stays multiplicative and is never written to the registry.
+static int clampZoomPct(int pct) {
+    if (pct < ZOOM_MIN_PCT) pct = ZOOM_MIN_PCT;
+    if (pct > ZOOM_MAX_PCT) pct = ZOOM_MAX_PCT;
+    pct = ((pct + ZOOM_STEP_PCT / 2) / ZOOM_STEP_PCT) * ZOOM_STEP_PCT;
+    if (pct < ZOOM_MIN_PCT) pct = ZOOM_MIN_PCT;
+    if (pct > ZOOM_MAX_PCT) pct = ZOOM_MAX_PCT;
+    return pct;
+}
+
+static int loadZoomPct() {
+    HKEY key = nullptr;
+    int pct = 100;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\DaFeiYuPet", 0, KEY_READ, &key)
+        == ERROR_SUCCESS) {
+        DWORD value = 0, size = sizeof(value), type = 0;
+        if (RegQueryValueExW(key, L"Zoom", nullptr, &type, (BYTE*)&value, &size)
+                == ERROR_SUCCESS && type == REG_DWORD) {
+            pct = (int)value;
+        }
+        RegCloseKey(key);
+    }
+    return clampZoomPct(pct);
+}
+
+static void saveZoomPct(int pct) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\DaFeiYuPet", 0, nullptr, 0,
+                        KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) return;
+    DWORD value = (DWORD)pct;
+    RegSetValueExW(key, L"Zoom", 0, REG_DWORD, (const BYTE*)&value, sizeof(value));
+    RegCloseKey(key);
 }
 
 // ---------------------------------------------------------------------------
@@ -360,11 +429,27 @@ static bool ensureBubbleImage(int idx) {
 // ---------------------------------------------------------------------------
 // Canvas + layered window presentation
 // ---------------------------------------------------------------------------
+static void destroyCanvas() {
+    if (g_canvas.dc && g_canvas.old) {
+        SelectObject(g_canvas.dc, g_canvas.old);
+        g_canvas.old = nullptr;
+    }
+    if (g_canvas.bmp) {
+        DeleteObject(g_canvas.bmp);
+        g_canvas.bmp = nullptr;
+    }
+    if (g_canvas.dc) {
+        DeleteDC(g_canvas.dc);
+        g_canvas.dc = nullptr;
+    }
+    g_canvas.bits = nullptr;
+}
+
 static bool createCanvas() {
     g_winW = (int)lroundf((float)LOGICAL_W * g_scale);
     g_winH = (int)lroundf((float)LOGICAL_H * g_scale);
-    if (g_winW < LOGICAL_W) g_winW = LOGICAL_W;
-    if (g_winH < LOGICAL_H) g_winH = LOGICAL_H;
+    if (g_winW < 1) g_winW = 1;
+    if (g_winH < 1) g_winH = 1;
     HDC screen = GetDC(nullptr);
     g_canvas.dc = CreateCompatibleDC(screen);
     if (screen) ReleaseDC(nullptr, screen);
@@ -381,7 +466,10 @@ static bool createCanvas() {
 
     void* bits = nullptr;
     g_canvas.bmp = CreateDIBSection(g_canvas.dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!g_canvas.bmp || !bits) return false;
+    if (!g_canvas.bmp || !bits) {
+        destroyCanvas();
+        return false;
+    }
     g_canvas.old = SelectObject(g_canvas.dc, g_canvas.bmp);
     g_canvas.bits = (uint32_t*)bits;
     return true;
@@ -398,6 +486,74 @@ static void presentLayered() {
     bf.SourceConstantAlpha = 255;
     bf.AlphaFormat = AC_SRC_ALPHA;
     UpdateLayeredWindow(g_hwnd, nullptr, &ptDst, &sz, g_canvas.dc, &ptSrc, 0, &bf, ULW_ALPHA);
+}
+
+// Change the user-visible size at runtime. aroundCursor keeps the logical
+// point under the pointer in place (Ctrl+wheel); otherwise the pet's feet stay
+// anchored while the canvas grows or shrinks around them (menu presets).
+static bool setZoomPct(int pct, bool aroundCursor, POINT cursorPt) {
+    pct = clampZoomPct(pct);
+    if (pct == g_zoomPct) return false;
+    if (g_dragging || g_mouseDown) return false;
+    g_wheelAccum = 0;
+    int oldZoom = g_zoomPct;
+    float oldScale = g_scale;
+    float logicalX, logicalY;
+    float screenX, screenY;
+    if (aroundCursor) {
+        logicalX = ((float)cursorPt.x - (float)g_winX) / oldScale;
+        logicalY = ((float)cursorPt.y - (float)g_winY) / oldScale;
+        screenX = (float)cursorPt.x;
+        screenY = (float)cursorPt.y;
+    } else {
+        logicalX = 200.0f;
+        logicalY = PET_Y_LOG + petHeightLog();
+        screenX = (float)g_winX + logicalX * oldScale;
+        screenY = (float)g_winY + logicalY * oldScale;
+    }
+
+    g_zoomPct = pct;
+    g_scale = g_dpi * (float)g_zoomPct / 100.0f;
+    int newW = (int)lroundf((float)LOGICAL_W * g_scale);
+    int newH = (int)lroundf((float)LOGICAL_H * g_scale);
+    if (newW < 1) newW = 1;
+    if (newH < 1) newH = 1;
+    int newX = (int)lroundf(screenX - logicalX * g_scale);
+    int newY = (int)lroundf(screenY - logicalY * g_scale);
+    POINT anchor = { (LONG)lroundf(screenX), (LONG)lroundf(screenY) };
+    MONITORINFO mi;
+    mi.cbSize = sizeof(mi);
+    HMONITOR hm = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+    if (hm && GetMonitorInfoW(hm, &mi)) {
+        RECT wa = mi.rcWork;
+        if (newX + newW > wa.right) newX = wa.right - newW;
+        if (newY + newH > wa.bottom) newY = wa.bottom - newH;
+        if (newX < wa.left) newX = wa.left;
+        if (newY < wa.top) newY = wa.top;
+    }
+
+    destroyCanvas();
+    if (!createCanvas()) {
+        g_zoomPct = oldZoom;
+        g_scale = oldScale;
+        createCanvas(); // best effort: restore the previous canvas
+        trace("zoom canvas alloc failed pct=%d", pct);
+        return false;
+    }
+    if (g_hwnd) {
+        SetWindowPos(g_hwnd, nullptr, newX, newY, g_winW, g_winH,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    g_winX = newX;
+    g_winY = newY;
+    // Motion that used the old window geometry ends cleanly here.
+    g_strolling = false;
+    g_hopT = -1.0f;
+    g_dragTilt = 0.0f;
+    saveZoomPct(g_zoomPct);
+    trace("zoom pct=%d scale=%.3f win=%dx%d at %d,%d",
+          g_zoomPct, g_scale, g_winW, g_winH, g_winX, g_winY);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -903,14 +1059,35 @@ struct PetXform {
 
 static PetXform getPetXform() {
     float t = (float)g_time;
-    float w = 2.0f * PI_F / 3.4f;
-    float breath = sinf(t * w);
-    float sy = 1.0f + 0.012f * breath;
-    float sx = 1.0f - 0.007f * breath;
-    float rot = 0.016f * sinf(t * w * 0.85f + 0.6f) + 0.006f * sinf(t * 0.9f + 1.3f);
+    // Non-harmonic breathing: a ~3.8s primary wave plus slower/faster
+    // secondary waves, so the rhythm never repeats exactly on a beat.
+    float w = 2.0f * PI_F / 3.8f;
+    float b1 = sinf(t * w);
+    float b2 = sinf(t * w * 0.47f + 1.1f);
+    float breath = 0.70f * b1 + 0.22f * b2 + 0.08f * sinf(t * w * 2.05f + 0.4f);
+    float sy = 1.0f + 0.015f * breath;
+    float sx = 1.0f - 0.009f * breath;
+    // Slow weight shift: two incommensurate waves produce a gentle ~9s sway.
+    float lean = 0.62f * sinf(t * 2.0f * PI_F / 8.7f + 0.4f)
+               + 0.38f * sinf(t * 2.0f * PI_F / 5.3f + 1.7f);
+    float rot = 0.023f * lean + 0.004f * sinf(t * 1.3f + 0.2f);
     float dy = -3.2f * breath;
-    float dx = 0.0f;
+    float dx = 2.6f * lean;
     bool flipX = false;
+
+    // An occasional curious glance to the left or right: a little lean and
+    // shift, with a slight horizontal squash to fake turning the head.
+    if (g_glanceT >= 0.0f && !g_dragging) {
+        float gp = clampf(g_glanceT / g_glanceDur, 0.0f, 1.0f);
+        float gi = eatEase(clampf(gp / 0.22f, 0.0f, 1.0f));
+        float go = eatEase(clampf((1.0f - gp) / 0.26f, 0.0f, 1.0f));
+        float ge = fminf(gi, go);
+        float gd = (float)g_glanceDir;
+        dx += 7.0f * ge * gd;
+        rot += 0.062f * ge * gd;
+        dy -= 1.6f * ge;
+        sx *= 1.0f - 0.028f * ge;
+    }
 
     if (g_dragging) {
         sx *= 0.985f;
@@ -989,6 +1166,56 @@ static PetXform getPetXform() {
                     float settle = clampf((at - 2.27f) / 0.73f, 0.0f, 1.0f);
                     dy -= 5.0f * sinf(PI_F * settle) * (1.0f - settle);
                 }
+                break;
+            }
+            case ACT_HOP: {
+                // Two springy little hops: squash on landing, stretch in the
+                // air, with a small star burst at the top of each one.
+                for (int h = 0; h < 2; ++h) {
+                    float s = (h == 0) ? 0.0f : 0.92f;
+                    float d = (h == 0) ? 0.80f : 0.70f;
+                    float amp = (h == 0) ? 22.0f : 16.0f;
+                    if (at >= s && at <= s + d) {
+                        float q = (at - s) / d;
+                        float env = sinf(PI_F * q);
+                        dy -= amp * env;
+                        sy *= 1.0f + 0.060f * env;
+                        sx *= 1.0f - 0.032f * env;
+                        rot += (h == 0 ? 1.0f : -1.0f) * 0.035f * sinf(2.0f * PI_F * q);
+                    }
+                    float land = (h == 0) ? 0.80f : 1.62f;
+                    if (at >= land && at < land + 0.22f) {
+                        float q = (at - land) / 0.22f;
+                        float sq = sinf(PI_F * q);
+                        sy *= 1.0f - 0.055f * sq;
+                        sx *= 1.0f + 0.030f * sq;
+                    }
+                }
+                break;
+            }
+            case ACT_SWAY: {
+                // Slow, wide side-to-side sway, like a little seaweed in the
+                // current; softer and lower than the bouncy dance.
+                float swPh = p * 4.0f * PI_F;
+                float sw = sinf(swPh);
+                dx += 9.5f * sw;
+                rot += 0.068f * sw;
+                dy -= 2.6f * fabsf(sw) + 1.0f;
+                sy *= 1.0f + 0.014f * cosf(2.0f * swPh);
+                sx *= 1.0f - 0.010f * cosf(2.0f * swPh);
+                break;
+            }
+            case ACT_LOOK: {
+                // Lean and peek left, hold, then lean and peek right.
+                float lIn = eatEase(clampf((p - 0.08f) / 0.13f, 0.0f, 1.0f));
+                float lOut = eatEase(clampf((p - 0.36f) / 0.14f, 0.0f, 1.0f));
+                float rIn = eatEase(clampf((p - 0.54f) / 0.13f, 0.0f, 1.0f));
+                float rOut = eatEase(clampf((p - 0.82f) / 0.14f, 0.0f, 1.0f));
+                float lk = rIn * (1.0f - rOut) - lIn * (1.0f - lOut);
+                dx += 9.0f * lk;
+                rot += 0.070f * lk;
+                sx *= 1.0f - 0.030f * fabsf(lk);
+                dy -= 1.3f * fabsf(lk);
                 break;
             }
             default: break;
@@ -1140,30 +1367,40 @@ static void cancelAction() {
     g_act.kind = ACT_NONE;
     g_act.t = 0.0f;
     g_act.stepMask = 0;
+    g_act.announce = true;
+    // Any deliberate interaction stops a pending side glance too.
+    g_glanceT = -1.0f;
+    g_glanceNext = rnd(4.5f, 9.0f);
 }
 
-static void startAction(int kind) {
-    if (kind <= ACT_NONE || kind > ACT_PEEK) return;
+static void startAction(int kind, bool announce = true) {
+    if (kind <= ACT_NONE || kind > ACT_LOOK) return;
     if (g_dragging || g_eat.active) return;
     g_strolling = false;
     g_mouseDown = false;
     g_hopT = -1.0f;
     g_velX = 0.0f;
     g_partCount = 0;
+    g_glanceT = -1.0f;
+    g_glanceNext = rnd(4.5f, 9.0f);
     g_act.active = true;
     g_act.kind = kind;
     g_act.t = 0.0f;
     g_act.stepMask = 0;
+    g_act.announce = announce;
     switch (kind) {
-        case ACT_STRETCH: g_act.dur = 2.35f; showBubble(19); break;
-        case ACT_SPIN:    g_act.dur = 1.40f; showBubble(20); break;
-        case ACT_DANCE:   g_act.dur = 3.40f; showBubble(21); break;
-        case ACT_DOZE:    g_act.dur = 6.20f; showBubble(22); break;
-        case ACT_PEEK:    g_act.dur = 3.05f; showBubble(23); break;
+        case ACT_STRETCH: g_act.dur = 2.60f; if (announce) showBubble(19); break;
+        case ACT_SPIN:    g_act.dur = 1.45f; if (announce) showBubble(20); break;
+        case ACT_DANCE:   g_act.dur = 3.60f; if (announce) showBubble(21); break;
+        case ACT_DOZE:    g_act.dur = 6.20f; if (announce) showBubble(22); break;
+        case ACT_PEEK:    g_act.dur = 3.05f; if (announce) showBubble(23); break;
+        case ACT_HOP:     g_act.dur = 2.05f; if (announce) showBubble(26); break;
+        case ACT_SWAY:    g_act.dur = 3.70f; if (announce) showBubble(27); break;
+        case ACT_LOOK:    g_act.dur = 2.85f; if (announce) showBubble(28); break;
         default: break;
     }
-    g_autoTimer = g_autoTest ? 0.3f : rnd(11.0f, 19.0f);
-    trace("action kind=%d", kind);
+    g_autoTimer = g_autoTest ? 0.3f : rnd(16.0f, 30.0f);
+    trace("action kind=%d announce=%d", kind, (int)announce);
 }
 
 static void resetScene() {
@@ -1183,6 +1420,14 @@ static void resetScene() {
     g_bubble.t = 0.0f;
     g_lastClickPhrase = -1;
     cancelAction();
+    g_blinkNext = 2.2f;
+    g_blinkT = -1.0f;
+    g_blinkDur = 0.16f;
+    g_glanceNext = 5.0f;
+    g_glanceT = -1.0f;
+    g_glanceDur = 1.8f;
+    g_glanceDir = 1;
+    g_lastAutoKind = ACT_NONE;
     g_autoTimer = g_autoTest ? 1.2f : 11.0f;
     g_eat.active = false;
     g_eat.t = 0.0f;
@@ -1191,8 +1436,67 @@ static void resetScene() {
     freeBubbleImage();
 }
 
+// Weighted pool for automatic shows: curious looks, gentle swaying and little
+// hops are the bread and butter; naps are rare. Never repeat the same show
+// twice in a row.
+static int pickAutoAction() {
+    static const struct { int kind; int weight; } table[] = {
+        { ACT_LOOK, 18 }, { ACT_SWAY, 18 }, { ACT_HOP, 15 }, { ACT_DANCE, 13 },
+        { ACT_STRETCH, 10 }, { ACT_PEEK, 9 }, { ACT_SPIN, 9 }, { ACT_DOZE, 6 },
+    };
+    const int n = (int)(sizeof(table) / sizeof(table[0]));
+    int total = 0;
+    for (int i = 0; i < n; ++i) {
+        if (table[i].kind != g_lastAutoKind) total += table[i].weight;
+    }
+    if (total <= 0) return ACT_SWAY;
+    int roll = (int)(rngNext() % (uint32_t)total);
+    for (int i = 0; i < n; ++i) {
+        if (table[i].kind == g_lastAutoKind) continue;
+        roll -= table[i].weight;
+        if (roll < 0) return table[i].kind;
+    }
+    return ACT_SWAY;
+}
+
 static void updateScene(float dt) {
     g_time += dt;
+    // Natural idle timers: blinks and glances only fire while she is calm, and
+    // are cancelled as soon as an action, drag, stroll or meal starts.
+    bool calm = !g_dragging && !g_mouseDown && !g_strolling && !g_eat.active && !g_act.active;
+    if (calm) {
+        if (g_blinkT < 0.0f) {
+            g_blinkNext -= dt;
+            if (g_blinkNext <= 0.0f) {
+                g_blinkT = 0.0f;
+                g_blinkDur = 0.16f + 0.03f * (float)(rngNext() % 100u) / 100.0f;
+                g_blinkNext = rnd(2.4f, 6.2f);
+            }
+        }
+        if (g_glanceT < 0.0f) {
+            g_glanceNext -= dt;
+            if (g_glanceNext <= 0.0f) {
+                g_glanceT = 0.0f;
+                g_glanceDur = rnd(1.6f, 2.1f);
+                int dir = (rngNext() & 1u) ? 1 : -1;
+                if (dir == g_glanceDir) dir = -dir;
+                g_glanceDir = dir;
+                g_glanceNext = rnd(5.5f, 10.5f);
+            }
+        }
+    }
+    if (g_blinkT >= 0.0f) {
+        g_blinkT += dt;
+        if (g_blinkT >= g_blinkDur) {
+            g_blinkT = -1.0f;
+            // One blink in six or so is followed by a quick second blink.
+            if (g_blinkNext > 0.25f && (rngNext() % 100u) < 18u) g_blinkNext = 0.24f;
+        }
+    }
+    if (g_glanceT >= 0.0f) {
+        g_glanceT += dt;
+        if (g_glanceT >= g_glanceDur) g_glanceT = -1.0f;
+    }
     if (g_eat.active) {
         g_eat.t += dt;
         for (int i = 0; i < EAT_BITES; ++i) {
@@ -1238,7 +1542,7 @@ static void updateScene(float dt) {
                 }
                 if (!(m & (1u << 8)) && at >= g_act.dur - 0.62f) {
                     m |= 1u << 8;
-                    showBubble(25);
+                    if (g_act.announce) showBubble(25);
                     startHop(8.0f, 0.40f);
                 }
                 break;
@@ -1253,8 +1557,24 @@ static void updateScene(float dt) {
                     m |= 2u;
                     spawnBurst(2);
                     startHop(10.0f, 0.40f);
-                    showBubble(24);
+                    if (g_act.announce) showBubble(24);
                 }
+                break;
+            case ACT_HOP:
+                if (!(m & 1u) && at >= 0.34f) { m |= 1u; spawnBurst(3); }
+                if (!(m & 2u) && at >= 1.26f) { m |= 2u; spawnBurst(3); }
+                break;
+            case ACT_SWAY:
+                for (int i = 0; i < 4; ++i) {
+                    if (!(m & (1u << i)) && at >= 0.35f + 0.86f * (float)i) {
+                        m |= 1u << i;
+                        spawnDanceNotes();
+                    }
+                }
+                break;
+            case ACT_LOOK:
+                if (!(m & 1u) && at >= 0.80f) { m |= 1u; spawnBurst(3); }
+                if (!(m & 2u) && at >= 2.02f) { m |= 2u; spawnBurst(3); }
                 break;
             default: break;
         }
@@ -1269,10 +1589,12 @@ static void updateScene(float dt) {
         if (free) {
             g_autoTimer -= dt;
             if (g_autoTimer <= 0.0f) {
-                int pick = (int)(rngNext() % 5u);
-                trace("auto action kind=%d", pick + 1);
-                startAction(ACT_STRETCH + pick);
-                g_autoTimer = g_autoTest ? 0.3f : rnd(11.0f, 19.0f);
+                int pick = pickAutoAction();
+                bool announce = g_autoTest || ((rngNext() % 100u) < 45u);
+                trace("auto action kind=%d announce=%d", pick, (int)announce);
+                g_lastAutoKind = pick;
+                startAction(pick, announce);
+                g_autoTimer = g_autoTest ? 0.3f : rnd(16.0f, 30.0f);
             }
         }
     } else {
@@ -1348,21 +1670,29 @@ static const int kAmbientCount = (int)(sizeof(kAmbient) / sizeof(kAmbient[0]));
 static void drawPet() {
     PetXform xf = getPetXform();
     drawSprite(g_pet, g_petW, 0, 0, g_petW, g_petH, xf.cx, xf.cy, xf.sx, xf.sy, xf.rot, 1.0f, xf.flipX);
-    // Closed-eye overlay while napping. The overlay is the 160x80 crop whose
-    // centre (260,176) sits at (4,-25) source pixels from the pet's centre.
-    if (g_act.active && g_act.kind == ACT_DOZE && !g_sleep.empty()) {
+    if (g_sleep.empty()) return;
+    // Closed-eye overlay for naps and for natural quick blinks. The overlay is
+    // the 160x80 crop whose centre (260,176) sits at (4,-25) source pixels
+    // from the pet's centre.
+    float close = 0.0f;
+    if (g_act.active && g_act.kind == ACT_DOZE) {
         float fadeIn = clampf((g_act.t - 0.32f) / 0.42f, 0.0f, 1.0f);
         float fadeOut = clampf((g_act.dur - 0.55f - g_act.t) / 0.42f, 0.0f, 1.0f);
-        float close = fadeIn * fadeOut;
-        if (close > 0.01f) {
-            float ox = 260.0f - 0.5f * (float)g_petW;
-            float oy = 176.0f - 0.5f * (float)g_petH;
-            float cs = cosf(xf.rot), sn = sinf(xf.rot);
-            float rx = ox * xf.sx * cs - oy * xf.sy * sn;
-            float ry = ox * xf.sx * sn + oy * xf.sy * cs;
-            drawSprite(g_sleep, g_sleepW, 0, 0, g_sleepW, g_sleepH,
-                       xf.cx + rx, xf.cy + ry, xf.sx, xf.sy, xf.rot, close);
-        }
+        close = fadeIn * fadeOut;
+    } else if (g_blinkT >= 0.0f && g_blinkDur > 0.0f) {
+        float bp = clampf(g_blinkT / g_blinkDur, 0.0f, 1.0f);
+        if (bp < 0.36f) close = bp / 0.36f;
+        else if (bp < 0.56f) close = 1.0f;
+        else close = 1.0f - (bp - 0.56f) / 0.44f;
+    }
+    if (close > 0.01f) {
+        float ox = 260.0f - 0.5f * (float)g_petW;
+        float oy = 176.0f - 0.5f * (float)g_petH;
+        float cs = cosf(xf.rot), sn = sinf(xf.rot);
+        float rx = ox * xf.sx * cs - oy * xf.sy * sn;
+        float ry = ox * xf.sx * sn + oy * xf.sy * cs;
+        drawSprite(g_sleep, g_sleepW, 0, 0, g_sleepW, g_sleepH,
+                   xf.cx + rx, xf.cy + ry, xf.sx, xf.sy, xf.rot, close);
     }
 }
 
@@ -1584,12 +1914,14 @@ static void toggleTopmost() {
 
 static void showAbout() {
     const wchar_t* text =
-        L"大肥鱼桌宠  1.1.0\n\n"
+        L"大肥鱼桌宠  1.2.0\n\n"
         L"桌面形象：根据你提供的「大肥鱼」Q版贴图抠绘，已去掉底部「鱼爱世人」字样并柔化裙摆收边。\n\n"
         L"形象考据：这是社区二创的 DeepSeek 鲸鱼娘 Q 版同人图，不是官方立绘；网上没有这张贴纸的公开原始模型。\n\n"
         L"相关真实建模资料：同角色存在多套 Live2D 模型 —— DS鼠控版 c_0120（形象原作：上善无形；女仆二创：ZipZipPipe；Live2D：B站 @氵六青；实测 247 个参数、28 个参数组、100 个部件、22 组物理、44 个表情、8 组动作）、YJackie-Li 的 DeepSeek-chan、hzbill 的「大肥鱼」等。详见 docs 文件夹里的《模型调研.md》。本程序不内置任何 Live2D 运行时与模型。\n\n"
         L"新玩法：把文件拖到她身上，可以选「打开文件」或「删除文件（移到回收站）」；删除成功后大肥鱼会吃一大碗米饭作为回礼。\n\n"
-        L"表演时间：她会自己伸懒腰、转圈圈、跳舞、打盹（闭眼）和躲猫猫；右键「表演时间」可以点播或关闭自动表演。文件操作在后台线程执行，不会卡住动画。\n\n"
+        L"表演时间：她会自己伸懒腰、转圈圈、跳舞、打盹（闭眼）、躲猫猫、蹦蹦跳、摇呀摇和东张西望；平时也会轻轻呼吸、眨眼、歪头张望。右键「表演时间」可以点播或关闭自动表演。\n\n"
+        L"大小：右键「大小」选 50%–200% 预设，或把鼠标停在桌宠上按住 Ctrl 滚滚轮微调；大小会自动记住。\n\n"
+        L"文件操作在后台线程执行，不会卡住动画。\n\n"
         L"实现：纯原生 Win32 C++（GDI+ 仅用于解码内嵌 PNG），无网络、无后台服务、无安装；只用 Windows 自带组件。\n\n"
         L"仅供个人非商业使用；插画与角色版权归原作者所有。";
     MessageBoxW(g_hwnd, text, L"关于 大肥鱼桌宠", MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
@@ -1784,6 +2116,11 @@ static void queueIncomingPaths(const std::vector<std::wstring>& paths) {
     if (g_hwnd) PostMessageW(g_hwnd, WM_DROP_MENU, 0, 0);
 }
 
+static void zoomFromMenu(int pct) {
+    POINT none = {};
+    setZoomPct(pct, false, none);
+}
+
 static void handleCommand(int cmd) {
     switch (cmd) {
         case CMD_PAT: triggerPat(); break;
@@ -1800,11 +2137,22 @@ static void handleCommand(int cmd) {
         case CMD_ACT_DANCE: startAction(ACT_DANCE); break;
         case CMD_ACT_DOZE: startAction(ACT_DOZE); break;
         case CMD_ACT_PEEK: startAction(ACT_PEEK); break;
+        case CMD_ACT_HOP: startAction(ACT_HOP); break;
+        case CMD_ACT_SWAY: startAction(ACT_SWAY); break;
+        case CMD_ACT_LOOK: startAction(ACT_LOOK); break;
         case CMD_AUTO_TOGGLE:
             g_autoAct = !g_autoAct;
-            g_autoTimer = g_autoAct ? 4.0f : 11.0f;
+            g_autoTimer = g_autoAct ? 5.0f : 16.0f;
             trace("auto action=%d", (int)g_autoAct);
             break;
+        case CMD_ZOOM_OUT: zoomFromMenu(g_zoomPct - ZOOM_STEP_PCT); break;
+        case CMD_ZOOM_IN: zoomFromMenu(g_zoomPct + ZOOM_STEP_PCT); break;
+        case CMD_ZOOM_50: zoomFromMenu(50); break;
+        case CMD_ZOOM_75: zoomFromMenu(75); break;
+        case CMD_ZOOM_100: zoomFromMenu(100); break;
+        case CMD_ZOOM_125: zoomFromMenu(125); break;
+        case CMD_ZOOM_150: zoomFromMenu(150); break;
+        case CMD_ZOOM_200: zoomFromMenu(200); break;
         case CMD_EXIT: quitApp(); break;
         default: break;
     }
@@ -1827,10 +2175,35 @@ static void showMenu() {
         AppendMenuW(perf, MF_STRING | gray, CMD_ACT_DANCE, L"跳个舞(&D)");
         AppendMenuW(perf, MF_STRING | gray, CMD_ACT_DOZE, L"打个盹儿(&Z)");
         AppendMenuW(perf, MF_STRING | gray, CMD_ACT_PEEK, L"躲猫猫(&K)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_HOP, L"蹦蹦跳(&B)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_SWAY, L"摇呀摇(&Y)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_LOOK, L"东张西望(&L)");
         AppendMenuW(perf, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(perf, MF_STRING | (g_autoAct ? MF_CHECKED : MF_UNCHECKED),
                     CMD_AUTO_TOGGLE, L"自动表演(&U)");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)perf, L"表演时间(&S)");
+    }
+    HMENU sizeMenu = CreatePopupMenu();
+    if (sizeMenu) {
+        UINT outGray = (g_zoomPct <= ZOOM_MIN_PCT) ? MF_GRAYED : 0;
+        UINT inGray = (g_zoomPct >= ZOOM_MAX_PCT) ? MF_GRAYED : 0;
+        AppendMenuW(sizeMenu, MF_STRING | outGray, CMD_ZOOM_OUT, L"缩小 5%(&J)");
+        AppendMenuW(sizeMenu, MF_STRING | inGray, CMD_ZOOM_IN, L"放大 5%(&F)");
+        AppendMenuW(sizeMenu, MF_SEPARATOR, 0, nullptr);
+        static const struct { int pct; int cmd; } presets[] = {
+            { 50, CMD_ZOOM_50 }, { 75, CMD_ZOOM_75 }, { 100, CMD_ZOOM_100 },
+            { 125, CMD_ZOOM_125 }, { 150, CMD_ZOOM_150 }, { 200, CMD_ZOOM_200 },
+        };
+        for (const auto& p : presets) {
+            wchar_t label[24];
+            swprintf(label, 24, L"%d%%", p.pct);
+            AppendMenuW(sizeMenu, MF_STRING | (g_zoomPct == p.pct ? MF_CHECKED : MF_UNCHECKED),
+                        p.cmd, label);
+        }
+        AppendMenuW(sizeMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sizeMenu, MF_STRING | MF_DISABLED, 0,
+                    L"Ctrl+滚轮微调（停在桌宠上）");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)sizeMenu, L"大小(&Z)");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g_topmost ? MF_CHECKED : MF_UNCHECKED), CMD_TOPMOST, L"总在最前(&T)");
@@ -2009,6 +2382,28 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 return 0;
             }
             break;
+
+        case WM_MOUSEWHEEL: {
+            int delta = (short)HIWORD(wParam);
+            if ((LOWORD(wParam) & MK_CONTROL) && delta != 0) {
+                if (g_dragging || g_mouseDown) return 0;
+                // Some wheels report less than 120 per notch; accumulate so
+                // Ctrl+wheel still advances in predictable 5% steps.
+                if (delta > 0) g_wheelAccum = (g_wheelAccum < 0 ? 0 : g_wheelAccum) + delta;
+                else g_wheelAccum = (g_wheelAccum > 0 ? 0 : g_wheelAccum) + delta;
+                int steps = g_wheelAccum / WHEEL_DELTA;
+                if (steps != 0) {
+                    g_wheelAccum -= steps * WHEEL_DELTA;
+                    POINT pt;
+                    pt.x = (int)(short)LOWORD(lParam);
+                    pt.y = (int)(short)HIWORD(lParam);
+                    setZoomPct(g_zoomPct + steps * ZOOM_STEP_PCT, true, pt);
+                }
+                return 0;
+            }
+            g_wheelAccum = 0;
+            break;
+        }
 
         case WM_LBUTTONUP:
             if (g_mouseDown) {
@@ -2200,6 +2595,32 @@ static bool runSnapshot(const wchar_t* path, int shot) {
             startAction(ACT_PEEK);
             sim(101); // fully ducked: the pet and bubble must be invisible
             break;
+        case 14:
+            g_time = 0.35;
+            startAction(ACT_HOP);
+            sim(23); // apex of the first happy hop
+            break;
+        case 15:
+            g_time = 0.35;
+            startAction(ACT_SWAY);
+            sim(66); // leaning into the slow side-to-side sway
+            break;
+        case 16:
+            g_time = 0.35;
+            startAction(ACT_LOOK);
+            sim(57); // peeking to the left
+            break;
+        case 17:
+            g_time = 0.35;
+            g_blinkT = 0.08f;
+            g_blinkDur = 0.16f;
+            break; // natural idle blink, no bubble
+        case 18:
+            g_time = 0.35;
+            g_glanceT = 0.90f;
+            g_glanceDur = 1.8f;
+            g_glanceDir = 1;
+            break; // natural curious glance to the right
         default:
             sim(60);
             break;
@@ -2231,6 +2652,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     const wchar_t* testAction = nullptr;
     const wchar_t* testPath = nullptr;
     bool testDrop = false;
+    int zoomOverride = -1;
     if (argv) {
         for (int i = 1; i < argc; ++i) {
             if (wcscmp(argv[i], L"--snapshot") == 0 && i + 1 < argc) {
@@ -2247,13 +2669,24 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 testDrop = true;
             } else if (wcscmp(argv[i], L"--auto-test") == 0) {
                 g_autoTest = true;
+            } else if (wcscmp(argv[i], L"--zoom") == 0 && i + 1 < argc) {
+                zoomOverride = _wtoi(argv[++i]);
             }
         }
     }
 
     trace("enter winmain");
     initDpi();
-    trace("dpi scale=%.2f", g_scale);
+    if (snapPath) {
+        // Deterministic docs/preview snapshots default to 100% (DPI only).
+        g_zoomPct = (zoomOverride > 0) ? clampZoomPct(zoomOverride) : 100;
+    } else if (zoomOverride > 0) {
+        g_zoomPct = clampZoomPct(zoomOverride);
+    } else {
+        g_zoomPct = loadZoomPct();
+    }
+    g_scale = g_dpi * (float)g_zoomPct / 100.0f;
+    trace("dpi=%.2f zoom=%d scale=%.3f", g_dpi, g_zoomPct, g_scale);
     // 桌宠不接收任何文字输入。禁用本进程的输入法（IME/TSF）可避免搜狗等
     // 输入法在窗口激活时把几十 MB 的 DLL 注入进来，明显降低实际内存占用。
     ImmDisableIME(-1);
