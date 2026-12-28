@@ -1,4 +1,4 @@
-# Build v1.3.0 single-file DaFeiYuPet.exe (WinForms + WebView2 + embedded web).
+# Build v1.4.0 single-file DaFeiYuPet.exe (WinForms + WebView2 + embedded web).
 # Pure ASCII for Windows PowerShell 5.1. Tested on Windows 10/11.
 param(
     [switch]$SkipWebZip
@@ -13,7 +13,8 @@ if (!(Test-Path -LiteralPath $csc)) { throw "csc.exe not found: $csc" }
 $core = Join-Path $root 'src\webview2\Microsoft.Web.WebView2.Core.dll'
 $loader = Join-Path $root 'src\webview2\WebView2Loader.dll'
 $appIcon = Join-Path $root 'src\res\app.ico'
-foreach ($f in @($core, $loader, $appIcon, (Join-Path $root 'src\host\Program.cs'), (Join-Path $root 'web\index.html'))) {
+$qqHelper = Join-Path $root 'scripts\qq_media.ps1'
+foreach ($f in @($core, $loader, $appIcon, $qqHelper, (Join-Path $root 'src\host\Program.cs'), (Join-Path $root 'web\index.html'))) {
     if (!(Test-Path -LiteralPath $f)) { throw "missing build input: $f" }
 }
 
@@ -42,6 +43,7 @@ $args = @(
     ('/resource:' + $loader + ',WhalePet.WebView2Loader.dll'),
     ('/resource:' + $zip + ',WhalePet.WebAssets.zip'),
     ('/resource:' + $appIcon + ',WhalePet.AppIcon.ico'),
+    ('/resource:' + $qqHelper + ',WhalePet.qq_media.ps1'),
     (Join-Path $root 'src\host\Program.cs')
 )
 & $csc @args

@@ -1,4 +1,4 @@
-/* 大肥鱼桌宠 · Live2D c_0120 控制器
+/* 大肥鱼桌宠 v1.4.0 · Live2D c_0120 控制器
    模型：DS鼠控版「大肥鱼」 c_0120（CC BY-NC-SA 4.0，非商业同人）
    Cubism Core 已随 web/vendor/live2dcubismcore.min.js 本地打包，运行时不联网。 */
 (function () {
@@ -12,11 +12,12 @@
   var fatal = document.getElementById('fatal');
   var riceScene = document.getElementById('riceScene');
   var riceGrains = document.getElementById('riceGrains');
+  var musicDeck = document.getElementById('musicDeck');
 
   var info = window.__info = {
     ready: false, error: null, motions: [], expressions: [],
     width: 0, height: 0, sourceW: 0, sourceH: 0, action: null, hold: null,
-    eating: false, auto: true, autoFast: false
+    eating: false, auto: true, autoFast: false, music: null
   };
 
   window.addEventListener('error', function (e) {
@@ -47,12 +48,81 @@
     } catch (e) {}
   }
 
+  /* ------------------------- 音乐控制条 ------------------------- */
+  // 播放源由宿主驱动：网易云走 webcmd + elog，QQ 音乐走 SMTC 辅助脚本。
+  var music = { source: 'netease', playing: false, running: false, busy: false };
+
+  function updateMusicUI() {
+    if (!musicDeck) return;
+    musicDeck.classList.toggle('qq', music.source === 'qq');
+    musicDeck.classList.toggle('playing', !!music.playing);
+    musicDeck.classList.toggle('busy', !!music.busy);
+    musicDeck.classList.toggle('offline', !music.busy && !music.running);
+    var sbtns = musicDeck.querySelectorAll('.src-btn');
+    for (var si = 0; si < sbtns.length; si++) {
+      var on = sbtns[si].getAttribute('data-source') === music.source;
+      sbtns[si].classList.toggle('on', on);
+      sbtns[si].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    var pbtn = document.getElementById('musicPlay');
+    if (pbtn) {
+      var tip = music.playing ? '暂停' : '播放';
+      pbtn.setAttribute('aria-label', tip);
+      pbtn.title = tip;
+    }
+    var label = document.getElementById('musicLabel');
+    if (label) {
+      label.textContent = music.busy ? '连接中…'
+        : (!music.running ? '还没打开' : (music.playing ? '正在播放' : '已暂停'));
+    }
+    info.music = { source: music.source, playing: !!music.playing, running: !!music.running, busy: !!music.busy };
+  }
+
+  function musicCommand(cmd, extra) {
+    if (music.busy) return;
+    music.busy = true;
+    // 先乐观更新界面，宿主的 musicState 返回后以真实状态为准。
+    if (cmd === 'musicSource' && extra && extra.id) {
+      music.source = extra.id === 'qq' ? 'qq' : 'netease';
+      music.playing = false;
+      music.running = true;
+    }
+    if (cmd === 'musicToggle') music.playing = !music.playing;
+    updateMusicUI();
+    send(cmd, extra);
+  }
+
+  function setupMusicUI() {
+    if (!musicDeck) return;
+    var sbtns = musicDeck.querySelectorAll('.src-btn');
+    for (var si = 0; si < sbtns.length; si++) {
+      (function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          var id = btn.getAttribute('data-source');
+          if (id && id !== music.source) musicCommand('musicSource', { id: id });
+        });
+      })(sbtns[si]);
+    }
+    var bind = function (id, cmd) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        musicCommand(cmd);
+      });
+    };
+    bind('musicPrev', 'musicPrev');
+    bind('musicPlay', 'musicToggle');
+    bind('musicNext', 'musicNext');
+    updateMusicUI();
+  }
+
   var state = {
     ready: false, app: null, model: null, core: null, idx: {}, expParams: {}, expFiles: {}, exprNames: [],
     motionNames: [], action: null, hold: null, eating: false, eatingBusyUntil: 0,
     auto: true, autoFast: false, nextAuto: 0, lastAuto: '', pointerDown: false, dragging: false,
     speechTimer: 0, reactTimer: 0, eatTimers: [], eatCount: 0, eatFirst: '', eatFails: 0,
-    lastClickAt: 0, autoStarted: 0, startedAt: 0
+    lastClickAt: 0, autoStarted: 0, startedAt: 0, partIdx: []
   };
   window.__petState = state;
 
@@ -99,6 +169,13 @@
     'chehui', 'bi', 'pi', 'phone', 'phone2', 'phone3', 'phone4', 'phone5', 'phone6', 'phone7', 'phone8',
     'maoshou', 'chuipaopao', 'chuipaopao1', 'chuipaopao2', 'chuipaopao3', 'chuipaopao4', 'chuipaopao5',
     'chuipaopao6', 'chuipaopao7', 'fangzhuoshang', 'love'];
+
+  /* v1.4.0：旧版学习桌 / 白板 / 桌上杂物不再作为底座显示，腾出位置给新音乐控制条。
+     这里只常隐静态桌椅；蛋包饭(Part119/121)和锤子箱(Part162)等动作道具不能常隐，
+     否则 Ketchup/Hammer 动作会缺道具，交由 PROP_ZERO 和动作参数在需要时显示。
+     通过部件 Id 取索引后每帧把不透明度压到 0（该模型没有独立的 Parts 字段，以 cdi3 为准）。 */
+  var DESK_PARTS = ['Part109', 'Part122', 'Part123', 'Part112', 'Part35', 'Part18', 'Part21', 'Part22',
+    'Part114', 'Part10', 'Part15', 'Part37'];
 
   /* ------------------------- 气泡 / 表情 ------------------------- */
   function hideBubble() {
@@ -363,18 +440,22 @@
 
       var source = { width: model.width, height: model.height };
       info.sourceW = source.width; info.sourceH = source.height;
+      // v1.4.0：人物放大到几乎占满窗口宽度，右侧与下侧基本不留透明边；
+      // 原来的学习桌已隐藏，窗口底部由音乐控制条铺满，因此“可见右下角”就等于窗口右下角。
+      // 以 400x468 逻辑窗口为基准，缩放（50%–200%）时整体等比放大/缩小。
+      // 旧布局（基准 fit=0.08522，position=(129.8,177.8)）可见人物 bbox≈(32..344, 42..320)，
+      // 现放大 1.256 倍并把人物底边落到 ~466、右边落到 ~396：fit=0.1070、position=(127, 287.5)。
       function layout() {
         var ww = Math.max(1, window.innerWidth), hh = Math.max(1, window.innerHeight);
         app.renderer.resize(ww, hh);
         info.width = ww; info.height = hh;
-        var boxW = Math.min(ww, hh * 0.86), boxH = hh * 0.86;
-        var fit = Math.min(boxW / source.width, boxH / source.height) * 0.98;
+        var u = Math.max(0.25, Math.min(ww / 400, hh / 468));
+        document.documentElement.style.setProperty('--ui-scale', u.toFixed(4));
+        var fit = 0.1070 * u;
         model.anchor.set(0.5, 0.5);
         model.scale.set(fit, fit);
-        // 该模型原画的视觉主体（脸和上半身）偏在逻辑画布右侧，下方还有整张桌面；
-        // 仅按画布中心摆放会显得人物偏右下并被窗口裁掉。统一按窗口高度做一点左移和上移，
-        // 让脸大致居中、桌面完整落在窗口里，同时保留 50%–200% 缩放时的比例关系。
-        model.position.set(ww / 2 - hh * 0.15, hh * 0.38);
+        model.position.set(127 * u, 287.5 * u);
+        info.layout = { u: u, fit: fit, x: 127 * u, y: 287.5 * u };
       }
       layout();
       window.addEventListener('resize', layout);
@@ -389,6 +470,23 @@
         im[nm] = i;
       }
       state.idx = im;
+
+      // 隐藏旧学习桌相关部件（纯字符串不能直接喂给 coreModel.getPartIndex，需用部件 Id 的索引）
+      try {
+        var pids = core._model && core._model.parts ? core._model.parts.ids : null;
+        if (pids) {
+          var pim = {};
+          for (var pi = 0; pi < core.getPartCount(); pi++) {
+            var pidv = pids[pi];
+            var pnm = pidv && pidv.s !== undefined ? pidv.s : (pidv && pidv.getString ? pidv.getString().s : String(pidv));
+            pim[pnm] = pi;
+          }
+          for (var di = 0; di < DESK_PARTS.length; di++) {
+            if (pim[DESK_PARTS[di]] !== undefined) state.partIdx.push(pim[DESK_PARTS[di]]);
+          }
+          info.hiddenParts = state.partIdx.length;
+        }
+      } catch (ep) {}
 
       var mm = model.internalModel.motionManager;
       var defs = mm.motionGroups || mm.definitions || {};
@@ -438,6 +536,11 @@
         try {
           model.internalModel.update(dt * 1000, now - state.startedAt);
 
+          // 先隐藏旧桌部件，再处理道具 / 表情 / 动作的覆盖，保证任何表情都不会把白板带回来。
+          for (var hpz = 0; hpz < state.partIdx.length; hpz++) {
+            state.core.setPartOpacityByIndex(state.partIdx[hpz], 0);
+          }
+
           var cc = state.core;
           // 动作期间保留动作道具；其余时间清掉一次性道具，防止残留
           if (!state.action) {
@@ -482,6 +585,7 @@
       if (loading) loading.classList.add('hide');
       info.motions = state.motionNames.slice();
       send('ready');
+      send('musicQuery');
 
       // 开场问候
       setTimeout(function () {
@@ -519,6 +623,7 @@
   var ptr = { id: null, x: 0, y: 0, dragging: false, down: false };
 
   function onPointerDown(e) {
+    if (e.target && e.target.closest && e.target.closest('#musicDeck')) return;
     if (!state.ready || e.button !== 0) return;
     if (state.eating) { e.preventDefault(); return; }
     ptr.id = e.pointerId; ptr.x = e.clientX; ptr.y = e.clientY; ptr.down = true; ptr.dragging = false;
@@ -561,6 +666,7 @@
   window.addEventListener('pointercancel', function (e) { endPointer(e, true); }, true);
   window.addEventListener('contextmenu', function (e) {
     e.preventDefault();
+    if (e.target && e.target.closest && e.target.closest('#musicDeck')) return;
     if (state.eating || !state.ready) return;
     hideBubble();
     send('menu');
@@ -602,6 +708,10 @@
       return true;
     },
     bubblesOff: hideBubble,
+    music: {
+      click: function (cmd) { musicCommand(cmd); },
+      state: function () { return { source: music.source, playing: music.playing, running: music.running, busy: music.busy }; }
+    },
     debugState: function () {
       return {
         ready: state.ready, error: info.error, action: state.action ? state.action.name : null,
@@ -641,8 +751,21 @@
           case 'dropHover': window.pet.setDropHover(!!d.on); break;
           case 'openResult': window.pet.onOpenResult(!!d.ok, d.count || 0, d.msg || ''); break;
           case 'deleteResult': window.pet.onDeleteResult(!!d.ok, d.count || 0, d.first || '', d.fails || 0, d.msg || ''); break;
+          case 'musicState':
+            music.source = d.source === 'qq' ? 'qq' : 'netease';
+            music.playing = !!d.playing;
+            music.running = !!d.running;
+            music.busy = false;
+            updateMusicUI();
+            break;
+          case 'musicBusy':
+            music.busy = !!d.on;
+            updateMusicUI();
+            break;
         }
       } catch (err) {}
     });
   }
+
+  setupMusicUI();
 })();
