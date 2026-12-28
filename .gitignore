@@ -1,0 +1,8 @@
+# 构建与素材生成临时目录
+/build/
+/assets/work/
+
+# 日志与系统杂项
+*.log
+Thumbs.db
+Desktop.ini
