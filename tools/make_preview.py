@@ -1,7 +1,8 @@
 """Compose README preview images from deterministic final-build snapshots.
 
 Usage: python tools/make_preview.py
-Reads assets/work/shots/rel_{0..4}.png, writes docs/preview.png and docs/states.jpg.
+Runs dist/大肥鱼桌宠.exe with --snapshot for shots 0..12, then writes
+docs/preview.png, docs/states.jpg and docs/actions.jpg.
 This is a documentation-only helper; the pet never needs Python at runtime.
 """
 from pathlib import Path
@@ -50,11 +51,11 @@ def make_snapshots():
     exe = ROOT / "dist" / "大肥鱼桌宠.exe"
     if not exe.exists():
         raise SystemExit("dist/大肥鱼桌宠.exe not found; run tools/build.ps1 first")
-    for shot in range(5):
+    for shot in range(13):
         subprocess.run(
             [str(exe), "--snapshot", str(SHOTS / f"rel_{shot}.raw"), "--shot", str(shot)],
             check=True,
-            timeout=15,
+            timeout=20,
         )
 
 
@@ -102,10 +103,10 @@ def hero():
     d.text((92, 252), "单文件 · 绿色免安装", font=font(FONT_REG, 19), fill=(255, 255, 255))
 
     lines = [
-        ("341 KB", "Win32 原生单文件，绿色免安装"),
+        ("577 KB", "Win32 原生单文件，绿色免安装"),
         ("≈ 4 MB", "空闲私有内存；工作集约 14 MB"),
         ("≈ 11%", "单核占用（22 FPS 待机 / 38 FPS 互动）"),
-        ("有脾气", "会散步、被摸会跳、回嘴冒爱心"),
+        ("会表演", "伸懒腰、转圈、跳舞、打盹、躲猫猫、干饭"),
     ]
     y = 314
     for head, body in lines:
@@ -113,7 +114,7 @@ def hero():
         d.text((98, y), head, font=f_hi, fill=(23, 55, 94))
         d.text((188, y + 1), body, font=f_body, fill=(55, 87, 118))
         y += 50
-    d.text((74, 592), "左键摸摸 · 拖动搬家 · 右键菜单：摸摸头 / 送爱心 / 散步 / 回右下角 / 总在最前 / 关于 / 退出", font=font(FONT_REG, 18), fill=(80, 111, 141))
+    d.text((74, 592), "左键摸摸 · 拖动搬家 · 拖文件给她可打开/移到回收站 · 右键菜单可点播表演", font=font(FONT_REG, 18), fill=(80, 111, 141))
     out = DOCS / "preview.png"
     bg.convert("RGB").save(out, optimize=True)
     return out
@@ -147,10 +148,41 @@ def states():
     return out
 
 
+def actions():
+    labels = [
+        ("rel_8.raw", "伸懒腰", "“伸个懒腰～舒服！”"),
+        ("rel_9.raw", "转圈圈", "“转圈圈～看我转！”"),
+        ("rel_10.raw", "跳舞", "“一起摇摆～”"),
+        ("rel_11.raw", "打盹", "“呼…呼…打个盹～”"),
+        ("rel_12.raw", "躲猫猫", "“找到你啦！”"),
+        ("rel_6.raw", "干饭", "“啊呜～一大碗米饭！”"),
+    ]
+    cw, ch, lh = 500, 458, 56
+    cols = 3
+    rows = 2
+    canvas = Image.new("RGB", (cw * cols, (ch + lh) * rows), (236, 246, 255))
+    d = ImageDraw.Draw(canvas)
+    f_lab = font(FONT_BOLD, 24)
+    f_sub = font(FONT_REG, 17)
+    for i, (name, title, sub) in enumerate(labels):
+        col, row = i % cols, i // cols
+        x0, y0 = col * cw, row * (ch + lh)
+        panel = gradient(cw, ch, (245, 251, 255) if i % 2 == 0 else (238, 248, 255), (206, 231, 253))
+        pet = snap_rgba(name)
+        panel.paste(pet, (0, 0), pet)
+        canvas.paste(panel, (x0, y0))
+        d.rectangle((x0, y0 + ch, x0 + cw, y0 + ch + lh), fill=(250, 253, 255))
+        d.text((x0 + 22, y0 + ch + 10), title, font=f_lab, fill=(23, 55, 94))
+        d.text((x0 + 118, y0 + ch + 19), sub, font=f_sub, fill=(74, 105, 135))
+    out = DOCS / "actions.jpg"
+    canvas.save(out, quality=86, optimize=True, progressive=True)
+    return out
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     make_snapshots()
-    for out in (hero(), states()):
+    for out in (hero(), states(), actions()):
         print(out.name, out.stat().st_size, "bytes")
 
 

@@ -13,6 +13,8 @@
 #include <objbase.h>
 #include <gdiplus.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
 #include <shellscalingapi.h>
 #include <imm.h>
 #include <cstdint>
@@ -23,6 +25,7 @@
 #include <cwchar>
 #include <cstdarg>
 #include <vector>
+#include <string>
 #include <algorithm>
 
 #include "resource.h"
@@ -37,7 +40,21 @@ static const float PET_Y_LOG = 100.0f;
 static const float PET_W_LOG = 328.0f;
 static const float PI_F = 3.14159265358979323846f;
 static const UINT  WM_TRAY = WM_APP + 1;
+static const UINT  WM_DROP_MENU = WM_APP + 2;
+static const UINT  WM_FILE_DONE = WM_APP + 3;
 static const UINT_PTR TIMER_ID = 1;
+static const int   MAX_DROP_FILES = 20;
+
+// "Eat a big bowl of rice" celebration (seconds). Five bites, then a happy
+// hop while the empty bowl fades out. All art is drawn procedurally in GDI
+// pixels, so the animation costs no extra image assets.
+static const int   EAT_BITES = 5;
+static const float EAT_FIRST_BITE = 1.02f;
+static const float EAT_BITE_STEP = 0.60f;
+static const float EAT_FINISH = 3.72f;
+static const float EAT_FADE_START = 4.55f;
+static const float EAT_FADE_LEN = 0.55f;
+static const float EAT_TOTAL = 5.12f;
 
 enum {
     CMD_PAT = 1001,
@@ -46,10 +63,20 @@ enum {
     CMD_HOME,
     CMD_TOPMOST,
     CMD_ABOUT,
+    CMD_FILE_OPEN,
+    CMD_FILE_DELETE,
+    CMD_FILE_CANCEL,
+    CMD_ACT_STRETCH,
+    CMD_ACT_SPIN,
+    CMD_ACT_DANCE,
+    CMD_ACT_DOZE,
+    CMD_ACT_PEEK,
+    CMD_AUTO_TOGGLE,
     CMD_EXIT
 };
 
-enum ParticleType { P_STAR_GOLD = 0, P_HEART = 1, P_STAR_BLUE = 2, P_BUBBLE = 3 };
+enum ParticleType { P_STAR_GOLD = 0, P_HEART = 1, P_STAR_BLUE = 2, P_BUBBLE = 3, P_RICE = 4, P_NOTE = 5, P_ZZZ = 6 };
+enum ActionKind { ACT_NONE = 0, ACT_STRETCH, ACT_SPIN, ACT_DANCE, ACT_DOZE, ACT_PEEK };
 
 // Pre-rendered balloon texts (1:1 with src/res/bubble_NN.png, built by make_assets.py).
 static const wchar_t* kPhrases[] = {
@@ -66,6 +93,19 @@ static const wchar_t* kPhrases[] = {
     L"出去散散步，马上回来～",
     L"飞起来啦～接住我！",
     L"送你一颗大大的爱心！",
+    L"咦，有文件给我吗～",
+    L"这就帮你打开～",
+    L"啊呜～一大碗米饭！",
+    L"吃光啦！好满足～",
+    L"文件夹太大啦，吃不下～",
+    L"一次最多吃 20 个哦～",
+    L"伸个懒腰～舒服！",
+    L"转圈圈～看我转！",
+    L"一起摇摆～",
+    L"呼…呼…打个盹～",
+    L"躲猫猫开始啦～",
+    L"找到你啦！",
+    L"睡饱啦～精神满满！",
 };
 static const int kPhraseCount = (int)(sizeof(kPhrases) / sizeof(kPhrases[0]));
 
@@ -111,8 +151,8 @@ static LARGE_INTEGER g_qbase;
 static double    g_lastTick = 0.0;
 
 // Art (premultiplied BGRA, 0xAARRGGBB little-endian in memory).
-static std::vector<uint32_t> g_pet, g_fx, g_bubbleImg;
-static int g_petW = 0, g_petH = 0;
+static std::vector<uint32_t> g_pet, g_fx, g_bubbleImg, g_sleep;
+static int g_petW = 0, g_petH = 0, g_sleepW = 0, g_sleepH = 0;
 static int g_bubW = 0, g_bubH = 0;
 static int g_bubLoaded = -1;
 
@@ -153,6 +193,37 @@ struct BubbleState {
 static BubbleState g_bubble;
 static int g_lastClickPhrase = -1;
 
+// Little performances ("表演时间"): stretch, spin, dance, nap, peek-a-boo.
+// An action temporarily adds to the usual breathing pose in getPetXform().
+struct ActionState {
+    bool  active = false;
+    int   kind = ACT_NONE;
+    float t = 0.0f;
+    float dur = 0.0f;
+    unsigned stepMask = 0;
+};
+static ActionState g_act;
+static bool  g_autoAct = true;
+static float g_autoTimer = 11.0f;
+static bool  g_autoTest = false;
+
+// File actions run on a short worker thread: ShellExecuteW / IFileOperation
+// can block for seconds (SmartScreen, slow shell extensions, AppX startup) and
+// must never freeze the pet's animation or message loop. The worker stores the
+// result and posts WM_FILE_DONE; the UI thread shows the bubble / msgbox.
+struct FileJobResult {
+    bool remove = false;
+    bool aborted = false;
+    int  rc = 0;
+    int  opened = 0;
+    int  failed = 0;
+};
+static bool          g_fileJobActive = false;
+static bool          g_fileJobRemove = false;
+static FileJobResult g_fileResult;
+static std::vector<std::wstring> g_fileJobFiles;
+static volatile LONG g_fileDoneFlag = 0;
+
 struct Particle {
     float x = 0, y = 0, vx = 0, vy = 0;
     float age = 0, life = 1;
@@ -164,6 +235,17 @@ struct Particle {
 static const int MAX_PARTICLES = 48;
 static Particle g_parts[MAX_PARTICLES];
 static int g_partCount = 0;
+
+struct EatState {
+    bool active = false;
+    float t = 0.0f;
+    bool celebrated = false;
+    unsigned biteMask = 0;
+};
+static EatState g_eat;
+
+// Files dropped onto the pet wait here until the user chooses open/delete.
+static std::vector<std::wstring> g_pendingFiles;
 
 // ---------------------------------------------------------------------------
 // Small utilities
@@ -360,7 +442,7 @@ static inline uint32_t scaleOpacity(uint32_t p, uint32_t o) {
 static void drawSprite(const std::vector<uint32_t>& img, int imgW,
                        int cellX, int cellY, int cellW, int cellH,
                        float cx, float cy, float sx, float sy,
-                       float rot, float opacity) {
+                       float rot, float opacity, bool flipX = false) {
     if (img.empty() || opacity <= 0.004f || sx <= 0.0f || sy <= 0.0f) return;
     if (cellW <= 0 || cellH <= 0) return;
     float hw = 0.5f * (float)cellW * sx;
@@ -394,6 +476,7 @@ static void drawSprite(const std::vector<uint32_t>& img, int imgW,
             float lx = dx * cs + dy * sn;
             float ly = -dx * sn + dy * cs;
             float u = lx * invCW + 0.5f;
+            if (flipX) u = 1.0f - u;
             float v = ly * invCH + 0.5f;
             if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f) continue;
 
@@ -453,12 +536,369 @@ static void drawGlow(float cx, float cy, float radius, uint32_t rgb, float alpha
 }
 
 // ---------------------------------------------------------------------------
+// Vector-style helpers for the "eat a big bowl of rice" celebration.
+// All coordinates are logical pixels (the main canvas is physical pixels);
+// edges are analytically antialiased so no extra image assets are needed.
+// ---------------------------------------------------------------------------
+static inline float hash01(uint32_t n) {
+    n = (n ^ 61u) ^ (n >> 16);
+    n *= 9u;
+    n ^= n >> 4;
+    n *= 0x27d4eb2du;
+    n ^= n >> 15;
+    return (float)(n & 0xFFFFFFu) / 16777215.0f;
+}
+
+static inline float eatEase(float q) {
+    q = clampf(q, 0.0f, 1.0f);
+    return q * q * (3.0f - 2.0f * q);
+}
+
+static inline void blendPixelCov(int x, int y, uint32_t rgb, float a) {
+    if (a <= 0.0f || x < 0 || y < 0 || x >= g_winW || y >= g_winH) return;
+    if (a > 1.0f) a = 1.0f;
+    uint32_t ai = (uint32_t)(a * 255.0f + 0.5f);
+    if (ai == 0) return;
+    uint32_t r = (rgb >> 16) & 0xFFu, g = (rgb >> 8) & 0xFFu, b = rgb & 0xFFu;
+    uint32_t src = ((b * ai) / 255u) | (((g * ai) / 255u) << 8)
+                 | (((r * ai) / 255u) << 16) | (ai << 24);
+    uint32_t* dst = &g_canvas.bits[(size_t)y * (size_t)g_winW + x];
+    *dst = blendOver(*dst, src);
+}
+
+static void fillEllipseAA(float cx, float cy, float rx, float ry, uint32_t rgb, float alpha) {
+    if (alpha <= 0.002f || rx <= 0.05f || ry <= 0.05f) return;
+    const float pcx = cx * g_scale, pcy = cy * g_scale;
+    const float prx = rx * g_scale, pry = ry * g_scale;
+    const float rmin = fminf(prx, pry);
+    int x0 = (int)floorf(pcx - prx - 1.0f), x1 = (int)ceilf(pcx + prx + 1.0f);
+    int y0 = (int)floorf(pcy - pry - 1.0f), y1 = (int)ceilf(pcy + pry + 1.0f);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= g_winW) x1 = g_winW - 1;
+    if (y1 >= g_winH) y1 = g_winH - 1;
+    for (int y = y0; y <= y1; ++y) {
+        float dy = ((float)y + 0.5f - pcy) / pry;
+        float dy2 = dy * dy;
+        for (int x = x0; x <= x1; ++x) {
+            float dx = ((float)x + 0.5f - pcx) / prx;
+            float d = sqrtf(dx * dx + dy2);
+            float cov = clampf((1.0f - d) * rmin + 0.5f, 0.0f, 1.0f);
+            if (cov > 0.0f) blendPixelCov(x, y, rgb, alpha * cov);
+        }
+    }
+}
+
+static inline void fillCircleAA(float cx, float cy, float r, uint32_t rgb, float alpha) {
+    fillEllipseAA(cx, cy, r, r, rgb, alpha);
+}
+
+static void drawLineAA(float ax, float ay, float bx, float by, float width,
+                       uint32_t rgb, float alpha) {
+    if (alpha <= 0.002f || width <= 0.0f) return;
+    const float x1 = ax * g_scale, y1 = ay * g_scale;
+    const float x2 = bx * g_scale, y2 = by * g_scale;
+    const float half = width * g_scale * 0.5f;
+    int x0 = (int)floorf(fminf(x1, x2) - half - 1.0f);
+    int x1i = (int)ceilf(fmaxf(x1, x2) + half + 1.0f);
+    int y0 = (int)floorf(fminf(y1, y2) - half - 1.0f);
+    int y1i = (int)ceilf(fmaxf(y1, y2) + half + 1.0f);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1i >= g_winW) x1i = g_winW - 1;
+    if (y1i >= g_winH) y1i = g_winH - 1;
+    if (x0 > x1i || y0 > y1i) return;
+    const float vx = x2 - x1, vy = y2 - y1;
+    const float len2 = vx * vx + vy * vy;
+    for (int y = y0; y <= y1i; ++y) {
+        float py = (float)y + 0.5f - y1;
+        for (int x = x0; x <= x1i; ++x) {
+            float px = (float)x + 0.5f - x1;
+            float t = len2 > 1e-6f ? clampf((px * vx + py * vy) / len2, 0.0f, 1.0f) : 0.0f;
+            float qx = px - vx * t, qy = py - vy * t;
+            float dist = sqrtf(qx * qx + qy * qy);
+            float cov = clampf(half + 0.5f - dist, 0.0f, 1.0f);
+            if (cov > 0.0f) blendPixelCov(x, y, rgb, alpha * cov);
+        }
+    }
+}
+
+static void strokeArc(float cx, float cy, float rx, float ry, float a0, float a1,
+                      float width, uint32_t rgb, float alpha) {
+    if (alpha <= 0.002f || width <= 0.0f) return;
+    int steps = (int)ceilf(fabsf(a1 - a0) * 24.0f);
+    if (steps < 4) steps = 4;
+    float px = cx + rx * cosf(a0), py = cy + ry * sinf(a0);
+    for (int i = 1; i <= steps; ++i) {
+        float a = a0 + (a1 - a0) * (float)i / (float)steps;
+        float nx = cx + rx * cosf(a), ny = cy + ry * sinf(a);
+        drawLineAA(px, py, nx, ny, width, rgb, alpha);
+        px = nx; py = ny;
+    }
+}
+
+static void drawBowlBody(float cx, float rimY, float rx, float ry, float alpha) {
+    const float pcx = cx * g_scale, pcy = rimY * g_scale;
+    const float prx = rx * g_scale, pry = ry * g_scale;
+    const float rmin = fminf(prx, pry);
+    int x0 = (int)floorf(pcx - prx - 2.0f), x1 = (int)ceilf(pcx + prx + 2.0f);
+    int y0 = (int)floorf(pcy - 1.0f), y1 = (int)ceilf(pcy + pry + 2.0f);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= g_winW) x1 = g_winW - 1;
+    if (y1 >= g_winH) y1 = g_winH - 1;
+    for (int y = y0; y <= y1; ++y) {
+        float yPix = (float)y + 0.5f;
+        if (yPix < pcy - 0.6f) continue;
+        float dy = (yPix - pcy) / pry;
+        if (dy < -0.02f) continue;
+        float dy2 = dy * dy;
+        for (int x = x0; x <= x1; ++x) {
+            float dx = ((float)x + 0.5f - pcx) / prx;
+            float d = sqrtf(dx * dx + dy2);
+            float cov = clampf((1.0f - d) * rmin + 0.5f, 0.0f, 1.0f);
+            if (cov <= 0.0f) continue;
+            float v = clampf(dy, 0.0f, 1.0f);
+            // White porcelain with a soft blue-grey shade toward the bottom,
+            // a warm highlight on the left and two cobalt bands.
+            float shade = 1.0f - 0.10f * dx * dx - 0.15f * v * v;
+            float hx = (dx + 0.42f) / 0.28f;
+            float hy = (v - 0.32f) / 0.32f;
+            float sh = shade + expf(-hx * hx - hy * hy) * 0.065f;
+            float r = clampf(251.0f * sh, 0.0f, 255.0f);
+            float g = clampf(253.0f * sh, 0.0f, 255.0f);
+            float b = clampf(255.0f * sh, 0.0f, 255.0f);
+            float bandA = (v > 0.70f && v < 0.785f) ? 0.88f : 0.0f;
+            float bandB = (v > 0.85f && v < 0.89f) ? 0.80f : 0.0f;
+            if (bandA > 0.0f) {
+                r = lerpf(r, 90.0f, bandA); g = lerpf(g, 138.0f, bandA); b = lerpf(b, 203.0f, bandA);
+            }
+            if (bandB > 0.0f) {
+                r = lerpf(r, 132.0f, bandB); g = lerpf(g, 171.0f, bandB); b = lerpf(b, 222.0f, bandB);
+            }
+            float edge = (d - 1.0f) * rmin;
+            float outline = clampf(1.0f + edge / (2.4f * g_scale), 0.0f, 1.0f);
+            if (outline > 0.0f) {
+                r = lerpf(r, 60.0f, outline); g = lerpf(g, 94.0f, outline); b = lerpf(b, 148.0f, outline);
+            }
+            uint32_t rgb = ((uint32_t)(r + 0.5f) << 16) | ((uint32_t)(g + 0.5f) << 8)
+                         | (uint32_t)(b + 0.5f);
+            blendPixelCov(x, y, rgb, alpha * cov);
+        }
+    }
+}
+
+static void drawBowlWhale(float cx, float cy, float alpha) {
+    if (alpha <= 0.002f) return;
+    float a = alpha * 0.95f;
+    // A tiny whale mascot painted on the porcelain: tail, body, belly, eye.
+    drawLineAA(cx + 11.0f, cy, cx + 26.0f, cy - 9.0f, 4.6f, 0x3F6EAE, a);
+    drawLineAA(cx + 11.0f, cy, cx + 26.0f, cy + 8.0f, 4.6f, 0x3F6EAE, a);
+    fillEllipseAA(cx - 2.0f, cy, 17.0f, 8.8f, 0x3F6EAE, a);
+    fillEllipseAA(cx - 4.5f, cy + 3.0f, 10.5f, 4.3f, 0xBCD8F4, a);
+    fillCircleAA(cx - 9.2f, cy - 2.2f, 1.9f, 0xF8FBFF, a);
+    fillCircleAA(cx - 8.9f, cy - 2.0f, 0.9f, 0x23497B, a);
+    drawLineAA(cx - 14.0f, cy + 1.0f, cx - 11.0f, cy + 2.2f, 1.0f, 0x2D5A93, a * 0.9f);
+}
+
+static float eatRiceLevel(float t) {
+    float level = 1.0f;
+    for (int i = 0; i < EAT_BITES; ++i) {
+        float tb = EAT_FIRST_BITE + (float)i * EAT_BITE_STEP;
+        float a = tb - 0.14f, b = tb + 0.04f;
+        float q = clampf((t - a) / (b - a), 0.0f, 1.0f);
+        level -= 0.2f * (q * q * (3.0f - 2.0f * q));
+    }
+    return clampf(level, 0.0f, 1.0f);
+}
+
+static void drawRiceMound(float cx, float rimY, float level, float alpha) {
+    if (level <= 0.02f) {
+        // A few lonely grains left in the empty bowl.
+        fillEllipseAA(cx - 12.0f, rimY - 1.5f, 4.2f, 2.2f, 0xD2DCE8, alpha);
+        fillEllipseAA(cx - 13.0f, rimY - 2.2f, 3.2f, 1.6f, 0xFCF9EE, alpha);
+        fillEllipseAA(cx + 8.0f, rimY - 0.5f, 3.6f, 1.8f, 0xD2DCE8, alpha);
+        fillEllipseAA(cx + 7.0f, rimY - 1.2f, 2.7f, 1.3f, 0xFCF9EE, alpha);
+        fillEllipseAA(cx - 2.0f, rimY + 2.0f, 3.0f, 1.5f, 0xE0E7EF, alpha);
+        return;
+    }
+    float bs = clampf(level * 1.3f, 0.0f, 1.0f);
+    float moundH = 38.0f * bs;
+    float domeRX = 62.0f * (0.45f + 0.55f * bs);
+    float domeRY = moundH * 0.64f + 3.0f;
+    float domeCY = rimY - 2.0f - moundH * 0.42f;
+    // A soft domed bed of rice, then many small fluffy grains on top. The
+    // higher grains disappear first, so the mound visibly shrinks bite by bite.
+    fillEllipseAA(cx, domeCY, domeRX + 1.8f, domeRY + 1.8f, 0xA9BED8, alpha * 0.94f);
+    fillEllipseAA(cx, domeCY, domeRX, domeRY, 0xFCFAF3, alpha);
+    fillEllipseAA(cx, domeCY + domeRY * 0.42f, domeRX * 0.78f, domeRY * 0.34f, 0xEDE8DB, alpha * 0.55f);
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < 44; ++i) {
+            uint32_t seed = (uint32_t)i * 11u + 3u;
+            float u = hash01(seed + 1u) * 2.0f - 1.0f;
+            float v = hash01(seed + 2u);
+            float jitter = hash01(seed + 3u);
+            float dx = u * domeRX * (0.90f - 0.24f * v);
+            float dy = -4.0f - v * (moundH * 0.86f) - jitter * 2.4f;
+            float r = 4.2f + hash01(seed + 4u) * 2.6f - v * 0.9f;
+            float th = 0.07f + 0.86f * (v * 0.76f + hash01(seed + 5u) * 0.24f);
+            if (level <= th) continue;
+            float x = cx + dx, y = rimY + dy;
+            if (pass == 0) {
+                fillCircleAA(x, y, r + 1.15f, 0xAFC2DA, alpha * 0.90f);
+            } else {
+                fillCircleAA(x, y, r, 0xFDFBF4, alpha);
+                fillCircleAA(x - r * 0.22f, y - r * 0.26f, r * 0.58f, 0xFFFFFF, alpha * 0.82f);
+                if ((i & 3) == 0) {
+                    fillEllipseAA(x + r * 0.15f, y + r * 0.30f, 1.5f, 0.9f, 0xE3DCCB, alpha * 0.8f);
+                }
+            }
+        }
+    }
+}
+
+static void drawSteam(float cx, float rimY, float t, float alpha) {
+    for (int k = 0; k < 3; ++k) {
+        float bx = cx + ((float)k - 1.0f) * 30.0f + 5.0f * sinf(t * 1.7f + (float)k * 1.9f);
+        float ph = t * 2.6f + (float)k * 1.4f;
+        float top = rimY - 77.0f - 6.0f * (float)k;
+        float bot = rimY - 40.0f;
+        for (int j = 0; j < 9; ++j) {
+            float u = (float)j / 8.0f;
+            float x = bx + sinf(u * 5.0f + ph) * 4.5f * (0.4f + u);
+            float y = bot - (bot - top) * u;
+            float a = alpha * 0.42f * sinf(PI_F * u);
+            if (a <= 0.004f) continue;
+            fillCircleAA(x, y, 5.5f - 2.5f * u, 0xFFFFFF, a);
+            fillCircleAA(x + 1.2f, y - 1.0f, 2.0f, 0xFFFFFF, a * 0.8f);
+        }
+    }
+}
+
+static void drawChopsticks(float t, float rimY, float alpha) {
+    float tipX = 250.0f, tipY = rimY - 10.0f;
+    float dirX = 0.95f, dirY = -0.30f;
+    float ball = 0.0f;
+    bool inCycle = false;
+    const float restX = 250.0f, restY = rimY - 10.0f;
+    const float scoopX = 216.0f, scoopY = rimY - 9.0f;
+    const float mouthX = 203.0f, mouthY = 212.0f;
+    const float restDirX = 0.95f, restDirY = -0.30f;
+    const float carryDirX = 0.965f, carryDirY = -0.26f;
+    for (int i = 0; i < EAT_BITES; ++i) {
+        float tb = EAT_FIRST_BITE + (float)i * EAT_BITE_STEP;
+        float local = t - tb;
+        if (local < -0.32f || local > 0.28f) continue;
+        inCycle = true;
+        if (local < -0.14f) {
+            float q = eatEase((local + 0.32f) / 0.18f);
+            tipX = lerpf(restX, scoopX, q);
+            tipY = lerpf(restY, scoopY, q);
+            dirX = restDirX; dirY = restDirY;
+        } else if (local < -0.05f) {
+            tipX = scoopX; tipY = scoopY;
+            float q = eatEase((local + 0.14f) / 0.09f);
+            dirX = lerpf(restDirX, carryDirX, q);
+            dirY = lerpf(restDirY, carryDirY, q);
+            ball = eatEase((local + 0.14f) / 0.06f);
+        } else if (local < 0.05f) {
+            float q = eatEase((local + 0.05f) / 0.10f);
+            float om = 1.0f - q;
+            tipX = om * om * scoopX + 2.0f * om * q * 252.0f + q * q * mouthX;
+            tipY = om * om * scoopY + 2.0f * om * q * 240.0f + q * q * mouthY;
+            dirX = carryDirX; dirY = carryDirY;
+            ball = 1.0f;
+        } else if (local < 0.12f) {
+            tipX = mouthX; tipY = mouthY;
+            dirX = carryDirX; dirY = carryDirY;
+            ball = 1.0f - eatEase((local - 0.05f) / 0.07f);
+        } else {
+            float q = eatEase((local - 0.12f) / 0.16f);
+            tipX = lerpf(mouthX, restX, q);
+            tipY = lerpf(mouthY, restY, q) - 8.0f * sinf(PI_F * q);
+            dirX = lerpf(carryDirX, restDirX, q);
+            dirY = lerpf(carryDirY, restDirY, q);
+        }
+        break;
+    }
+    if (!inCycle) {
+        tipX = restX; tipY = restY;
+        dirX = restDirX; dirY = restDirY;
+    }
+    float drawAlpha = alpha * clampf((t - 0.45f) / 0.18f, 0.0f, 1.0f);
+    if (drawAlpha <= 0.004f) return;
+    float dl = sqrtf(dirX * dirX + dirY * dirY);
+    if (dl < 1e-4f) return;
+    dirX /= dl; dirY /= dl;
+    float nx = -dirY, ny = dirX; // perpendicular: sticks converge at the tip
+    float handleX = tipX + dirX * 122.0f;
+    float handleY = tipY + dirY * 122.0f;
+    for (int s = -1; s <= 1; s += 2) {
+        float tx = tipX + nx * (float)s * 2.2f;
+        float ty = tipY + ny * (float)s * 2.2f;
+        float hx = handleX + nx * (float)s * 7.5f;
+        float hy = handleY + ny * (float)s * 7.5f;
+        drawLineAA(tx, ty, hx, hy, 5.8f, 0x4A2E1A, drawAlpha * 0.95f);
+        drawLineAA(tx, ty, hx, hy, 3.8f, 0xB47C45, drawAlpha);
+        float ax = lerpf(tx, hx, 0.28f) - nx * 0.8f, ay = lerpf(ty, hy, 0.28f) - ny * 0.8f;
+        float bx2 = lerpf(tx, hx, 0.94f) - nx * 0.8f, by2 = lerpf(ty, hy, 0.94f) - ny * 0.8f;
+        drawLineAA(ax, ay, bx2, by2, 1.15f, 0xE7BC83, drawAlpha * 0.8f);
+    }
+    if (ball > 0.01f) {
+        float rr = 6.8f * (0.6f + 0.4f * ball);
+        fillCircleAA(tipX, tipY, rr + 1.3f, 0xAFC2DA, drawAlpha * 0.9f);
+        fillCircleAA(tipX, tipY - 0.4f, rr, 0xFCFAF3, drawAlpha);
+        fillCircleAA(tipX - 2.4f, tipY - 1.6f, rr * 0.62f, 0xFFFFFF, drawAlpha * 0.85f);
+    }
+}
+
+static void drawEatingScene() {
+    if (!g_eat.active) return;
+    float t = g_eat.t;
+    float intro = eatEase(t / 0.55f);
+    float outro = eatEase((t - EAT_FADE_START) / EAT_FADE_LEN);
+    float bowlDy = (1.0f - intro) * 64.0f + outro * 38.0f;
+    float alpha = clampf(t / 0.22f, 0.0f, 1.0f) * (1.0f - outro * 0.95f);
+    if (alpha <= 0.004f) return;
+    const float cx = 200.0f;
+    const float rimY = 294.0f + bowlDy;
+    const float rimRX = 92.0f, rimRY = 17.0f, bodyRX = 90.0f, bodyRY = 61.0f;
+
+    // Pedestal foot, then the bowl wall with its little whale mascot.
+    fillEllipseAA(cx, rimY + bodyRY + 3.0f, 32.0f, 8.0f, 0x426296, alpha * 0.95f);
+    fillEllipseAA(cx, rimY + bodyRY + 2.0f, 29.5f, 6.2f, 0xEAF1F9, alpha);
+    fillEllipseAA(cx, rimY + bodyRY + 4.4f, 25.0f, 3.6f, 0xC9D8EA, alpha * 0.9f);
+    drawBowlBody(cx, rimY, bodyRX, bodyRY, alpha);
+    drawBowlWhale(cx, rimY + 28.5f, alpha);
+
+    // Opening and shadowed interior.
+    fillEllipseAA(cx, rimY, rimRX, rimRY, 0x426296, alpha * 0.96f);
+    fillEllipseAA(cx, rimY, rimRX - 2.3f, rimRY - 1.9f, 0xFAFCFF, alpha);
+    fillEllipseAA(cx, rimY, rimRX - 6.6f, rimRY - 4.6f, 0xDCE6F2, alpha);
+
+    float level = eatRiceLevel(t);
+    drawRiceMound(cx, rimY, level, alpha);
+
+    // Front lip sits in front of the rice.
+    strokeArc(cx, rimY, rimRX - 2.3f, rimRY - 1.9f, 0.03f, PI_F - 0.03f,
+              6.2f, 0xFAFCFF, alpha);
+    strokeArc(cx, rimY, rimRX, rimRY, 0.015f, PI_F - 0.015f,
+              2.2f, 0x426296, alpha * 0.95f);
+    strokeArc(cx, rimY, rimRX - 5.2f, rimRY - 4.0f, 0.05f, PI_F - 0.05f,
+              1.6f, 0x8AA7CE, alpha * 0.62f);
+
+    drawSteam(cx, rimY, t, alpha * clampf(0.25f + level * 0.75f, 0.25f, 1.0f));
+    drawChopsticks(t, rimY, alpha);
+}
+
+// ---------------------------------------------------------------------------
 // Scene state helpers
 // ---------------------------------------------------------------------------
 struct PetXform {
     float cx, cy;   // physical pixel center
     float sx, sy;   // source-pixel -> destination-pixel scale
     float rot;
+    bool  flipX;    // horizontal mirror (used during the spin)
 };
 
 static PetXform getPetXform() {
@@ -469,6 +909,8 @@ static PetXform getPetXform() {
     float sx = 1.0f - 0.007f * breath;
     float rot = 0.016f * sinf(t * w * 0.85f + 0.6f) + 0.006f * sinf(t * 0.9f + 1.3f);
     float dy = -3.2f * breath;
+    float dx = 0.0f;
+    bool flipX = false;
 
     if (g_dragging) {
         sx *= 0.985f;
@@ -482,6 +924,76 @@ static PetXform getPetXform() {
         dy -= fabsf(sinf(ph)) * 4.5f;
         rot += 0.045f * sinf(ph * 2.0f);
     }
+    if (g_act.active) {
+        float at = g_act.t;
+        float dur = g_act.dur > 0.0f ? g_act.dur : 1.0f;
+        float p = clampf(at / dur, 0.0f, 1.0f);
+        switch (g_act.kind) {
+            case ACT_STRETCH: {
+                // A slow overall stretch: taller, slightly narrower, lifted.
+                float env = sinf(PI_F * p);
+                sy *= 1.0f + 0.080f * env;
+                sx *= 1.0f - 0.035f * env;
+                dy -= 12.0f * env;
+                rot += 0.026f * sinf(4.0f * PI_F * p) * env;
+                break;
+            }
+            case ACT_SPIN: {
+                // Fake a 3D turn: squash horizontally through zero and mirror
+                // the sprite on the back half of the rotation.
+                float wav = cosf(2.0f * PI_F * p);
+                sx *= fmaxf(fabsf(wav), 0.055f) * (1.0f + 0.03f * sinf(PI_F * p));
+                flipX = (wav < 0.0f);
+                dy -= 14.0f * sinf(PI_F * p);
+                rot += 0.055f * sinf(2.0f * PI_F * p);
+                break;
+            }
+            case ACT_DANCE: {
+                // Two full left-right wiggles with bouncy squash and tilt.
+                float ph = p * 4.0f * PI_F;
+                float sw = sinf(ph);
+                dx += 11.0f * sw;
+                dy -= 7.0f * fabsf(sw) + 2.0f;
+                rot += 0.085f * sw;
+                sx *= 1.0f + 0.022f * cosf(2.0f * ph);
+                sy *= 1.0f - 0.022f * cosf(2.0f * ph);
+                break;
+            }
+            case ACT_DOZE: {
+                // Sink down a little, squash, lean, and sway while asleep.
+                float inK = eatEase(at / 0.9f);
+                float outK = eatEase((dur - at) / 0.7f);
+                float sit = fminf(inK, outK);
+                sy *= 1.0f - 0.085f * sit;
+                sx *= 1.0f + 0.035f * sit;
+                dy += 8.0f * sit;
+                rot += (-0.040f + 0.018f * sinf(at * 1.7f)) * sit;
+                break;
+            }
+            case ACT_PEEK: {
+                // Duck fully below the bottom edge, then pop back up with a
+                // little overshoot and a hop.
+                const float duck = 330.0f; // far enough below the canvas to vanish
+                if (at < 0.72f) {
+                    float q = eatEase(at / 0.72f);
+                    dy += duck * q;
+                    sx *= 1.0f - 0.035f * q;
+                    rot += 0.028f * sinf(at * 14.0f) * q;
+                } else if (at < 1.85f) {
+                    dy += duck;
+                } else {
+                    float q = clampf((at - 1.85f) / 0.42f, 0.0f, 1.0f);
+                    float qm = q - 1.0f;
+                    float back = 1.0f + 2.70158f * qm * qm * qm + 1.70158f * qm * qm;
+                    dy += fmaxf(duck * (1.0f - back), -15.0f);
+                    float settle = clampf((at - 2.27f) / 0.73f, 0.0f, 1.0f);
+                    dy -= 5.0f * sinf(PI_F * settle) * (1.0f - settle);
+                }
+                break;
+            }
+            default: break;
+        }
+    }
     if (g_hopT >= 0.0f) {
         float p = clampf(g_hopT / g_hopDur, 0.0f, 1.0f);
         dy += -g_hopAmp * sinf(PI_F * p);
@@ -490,16 +1002,32 @@ static PetXform getPetXform() {
         sx *= 1.0f - 0.55f * st;
         rot += 0.028f * sinf(2.0f * PI_F * p);
     }
+    if (g_eat.active) {
+        float et = g_eat.t;
+        float w = 1.0f - clampf((et - EAT_FINISH) / 0.55f, 0.0f, 1.0f);
+        float chew = sinf(et * 2.0f * PI_F * 2.4f);
+        // Happy munching squash-and-stretch plus a little nod for every bite.
+        sy *= 1.0f + 0.018f * chew * w;
+        sx *= 1.0f - 0.009f * chew * w;
+        dy += 1.8f * chew * w + 1.4f * w;
+        rot += 0.020f * sinf(et * 2.0f * PI_F * 1.15f) * w;
+        for (int i = 0; i < EAT_BITES; ++i) {
+            float d = et - (EAT_FIRST_BITE + (float)i * EAT_BITE_STEP + 0.10f);
+            if (d > 0.0f && d < 0.26f) dy -= 5.0f * sinf(PI_F * d / 0.26f);
+        }
+    }
 
     float ph = petHeightLog();
     float petW = PET_W_LOG * g_scale;
     float baseScale = petW / (float)g_petW;
     PetXform x;
     x.cx = (PET_X_LOG + PET_W_LOG * 0.5f) * g_scale;
+    x.cx += dx * g_scale;
     x.cy = (PET_Y_LOG + ph * 0.5f) * g_scale + dy * g_scale;
     x.sx = baseScale * sx;
     x.sy = baseScale * sy;
     x.rot = rot;
+    x.flipX = flipX;
     return x;
 }
 
@@ -557,6 +1085,34 @@ static void spawnBurst(int mode) {
     }
 }
 
+static void spawnRiceCrumbs() {
+    // A few grains pop out at the mouth for every bite.
+    for (int i = 0; i < 7; ++i) {
+        float x = 202.0f + rnd(-10.0f, 10.0f);
+        float y = 211.0f + rnd(-4.0f, 5.0f);
+        addParticle(P_RICE, x, y, rnd(-38.0f, 34.0f), rnd(-24.0f, 6.0f),
+                    rnd(0.45f, 0.8f), rnd(3.0f, 4.6f), rnd(0.0f, PI_F),
+                    rnd(-5.0f, 5.0f), 150.0f);
+    }
+}
+
+static void spawnDanceNotes() {
+    for (int i = 0; i < 2; ++i) {
+        float side = (i == 0) ? -1.0f : 1.0f;
+        addParticle(P_NOTE, 200.0f + side * rnd(62.0f, 88.0f), 150.0f + rnd(-12.0f, 8.0f),
+                    side * rnd(6.0f, 18.0f), rnd(-40.0f, -28.0f),
+                    rnd(1.35f, 1.7f), rnd(19.0f, 25.0f),
+                    rnd(-0.32f, 0.32f), side * rnd(0.3f, 0.8f), -5.0f);
+    }
+}
+
+static void spawnZzz() {
+    addParticle(P_ZZZ, 263.0f + rnd(-8.0f, 8.0f), 158.0f + rnd(-8.0f, 6.0f),
+                rnd(9.0f, 17.0f), rnd(-25.0f, -17.0f),
+                rnd(1.7f, 2.15f), rnd(15.0f, 21.0f),
+                rnd(-0.18f, 0.18f), rnd(0.2f, 0.5f), -4.0f);
+}
+
 static int pickClickPhrase() {
     for (int tries = 0; tries < 12; ++tries) {
         int idx = 1 + (int)(rngNext() % 9u);
@@ -579,6 +1135,37 @@ static void showBubble(int idx) {
     g_bubble.hold = 2.4f + 0.07f * (float)wcslen(kPhrases[idx]);
 }
 
+static void cancelAction() {
+    g_act.active = false;
+    g_act.kind = ACT_NONE;
+    g_act.t = 0.0f;
+    g_act.stepMask = 0;
+}
+
+static void startAction(int kind) {
+    if (kind <= ACT_NONE || kind > ACT_PEEK) return;
+    if (g_dragging || g_eat.active) return;
+    g_strolling = false;
+    g_mouseDown = false;
+    g_hopT = -1.0f;
+    g_velX = 0.0f;
+    g_partCount = 0;
+    g_act.active = true;
+    g_act.kind = kind;
+    g_act.t = 0.0f;
+    g_act.stepMask = 0;
+    switch (kind) {
+        case ACT_STRETCH: g_act.dur = 2.35f; showBubble(19); break;
+        case ACT_SPIN:    g_act.dur = 1.40f; showBubble(20); break;
+        case ACT_DANCE:   g_act.dur = 3.40f; showBubble(21); break;
+        case ACT_DOZE:    g_act.dur = 6.20f; showBubble(22); break;
+        case ACT_PEEK:    g_act.dur = 3.05f; showBubble(23); break;
+        default: break;
+    }
+    g_autoTimer = g_autoTest ? 0.3f : rnd(11.0f, 19.0f);
+    trace("action kind=%d", kind);
+}
+
 static void resetScene() {
     g_time = 0.0;
     g_hopT = -1.0f;
@@ -595,11 +1182,102 @@ static void resetScene() {
     g_bubble.idx = -1;
     g_bubble.t = 0.0f;
     g_lastClickPhrase = -1;
+    cancelAction();
+    g_autoTimer = g_autoTest ? 1.2f : 11.0f;
+    g_eat.active = false;
+    g_eat.t = 0.0f;
+    g_eat.celebrated = false;
+    g_eat.biteMask = 0;
     freeBubbleImage();
 }
 
 static void updateScene(float dt) {
     g_time += dt;
+    if (g_eat.active) {
+        g_eat.t += dt;
+        for (int i = 0; i < EAT_BITES; ++i) {
+            float biteAt = EAT_FIRST_BITE + (float)i * EAT_BITE_STEP + 0.06f;
+            if (!(g_eat.biteMask & (1u << i)) && g_eat.t >= biteAt) {
+                g_eat.biteMask |= (1u << i);
+                spawnRiceCrumbs();
+            }
+        }
+        if (!g_eat.celebrated && g_eat.t >= EAT_FINISH) {
+            g_eat.celebrated = true;
+            startHop(24.0f, 0.66f);
+            spawnBurst(4);
+            showBubble(16);
+        }
+        if (g_eat.t >= EAT_TOTAL) g_eat.active = false;
+    }
+    if (g_act.active) {
+        g_act.t += dt;
+        float at = g_act.t;
+        unsigned& m = g_act.stepMask;
+        switch (g_act.kind) {
+            case ACT_STRETCH:
+                if (!(m & 1u) && at >= 0.85f) { m |= 1u; spawnBurst(3); }
+                break;
+            case ACT_SPIN:
+                if (!(m & 1u) && at >= 0.68f) { m |= 1u; spawnBurst(3); }
+                break;
+            case ACT_DANCE:
+                for (int i = 0; i < 4; ++i) {
+                    if (!(m & (1u << i)) && at >= 0.28f + 0.78f * (float)i) {
+                        m |= 1u << i;
+                        spawnDanceNotes();
+                    }
+                }
+                break;
+            case ACT_DOZE:
+                for (int i = 0; i < 6; ++i) {
+                    if (!(m & (1u << i)) && at >= 0.75f + 0.72f * (float)i) {
+                        m |= 1u << i;
+                        spawnZzz();
+                    }
+                }
+                if (!(m & (1u << 8)) && at >= g_act.dur - 0.62f) {
+                    m |= 1u << 8;
+                    showBubble(25);
+                    startHop(8.0f, 0.40f);
+                }
+                break;
+            case ACT_PEEK:
+                if (!(m & 1u) && at >= 0.42f) {
+                    m |= 1u;
+                    g_bubble.active = false;
+                    g_bubble.idx = -1;
+                    freeBubbleImage();
+                }
+                if (!(m & 2u) && at >= 1.88f) {
+                    m |= 2u;
+                    spawnBurst(2);
+                    startHop(10.0f, 0.40f);
+                    showBubble(24);
+                }
+                break;
+            default: break;
+        }
+        if (g_act.t >= g_act.dur) {
+            g_act.active = false;
+            g_act.kind = ACT_NONE;
+        }
+    }
+    if (g_autoAct) {
+        bool free = !g_act.active && !g_eat.active && !g_dragging && !g_mouseDown &&
+                    !g_strolling && g_partCount == 0 && (!g_bubble.active || g_autoTest);
+        if (free) {
+            g_autoTimer -= dt;
+            if (g_autoTimer <= 0.0f) {
+                int pick = (int)(rngNext() % 5u);
+                trace("auto action kind=%d", pick + 1);
+                startAction(ACT_STRETCH + pick);
+                g_autoTimer = g_autoTest ? 0.3f : rnd(11.0f, 19.0f);
+            }
+        }
+    } else {
+        g_autoTimer = 11.0f;
+    }
     if (g_hopT >= 0.0f) {
         g_hopT += dt;
         if (g_hopT >= g_hopDur) g_hopT = -1.0f;
@@ -669,7 +1347,23 @@ static const int kAmbientCount = (int)(sizeof(kAmbient) / sizeof(kAmbient[0]));
 
 static void drawPet() {
     PetXform xf = getPetXform();
-    drawSprite(g_pet, g_petW, 0, 0, g_petW, g_petH, xf.cx, xf.cy, xf.sx, xf.sy, xf.rot, 1.0f);
+    drawSprite(g_pet, g_petW, 0, 0, g_petW, g_petH, xf.cx, xf.cy, xf.sx, xf.sy, xf.rot, 1.0f, xf.flipX);
+    // Closed-eye overlay while napping. The overlay is the 160x80 crop whose
+    // centre (260,176) sits at (4,-25) source pixels from the pet's centre.
+    if (g_act.active && g_act.kind == ACT_DOZE && !g_sleep.empty()) {
+        float fadeIn = clampf((g_act.t - 0.32f) / 0.42f, 0.0f, 1.0f);
+        float fadeOut = clampf((g_act.dur - 0.55f - g_act.t) / 0.42f, 0.0f, 1.0f);
+        float close = fadeIn * fadeOut;
+        if (close > 0.01f) {
+            float ox = 260.0f - 0.5f * (float)g_petW;
+            float oy = 176.0f - 0.5f * (float)g_petH;
+            float cs = cosf(xf.rot), sn = sinf(xf.rot);
+            float rx = ox * xf.sx * cs - oy * xf.sy * sn;
+            float ry = ox * xf.sx * sn + oy * xf.sy * cs;
+            drawSprite(g_sleep, g_sleepW, 0, 0, g_sleepW, g_sleepH,
+                       xf.cx + rx, xf.cy + ry, xf.sx, xf.sy, xf.rot, close);
+        }
+    }
 }
 
 static void drawAmbientStars() {
@@ -698,6 +1392,62 @@ static void drawParticles() {
         float fadeIn = clampf(p.age / 0.10f, 0.0f, 1.0f);
         float op = fadeIn * outK;
         if (op <= 0.004f) continue;
+        if (p.type == P_RICE) {
+            float len = p.size * 1.55f;
+            float x2 = p.x + cosf(p.rot) * len;
+            float y2 = p.y + sinf(p.rot) * len;
+            drawLineAA(p.x, p.y, x2, y2, p.size * 0.78f, 0xAFC2D9, op * 0.9f);
+            drawLineAA(p.x, p.y, x2, y2, p.size * 0.48f, 0xFCF9EE, op);
+            continue;
+        }
+        if (p.type == P_ZZZ) {
+            // Floating "Z z z" above the sleeper. Pull the glyph size up a
+            // little as it drifts away.
+            float sz = p.size * (0.82f + 0.24f * clampf(p.age / p.life, 0.0f, 1.0f));
+            float rot = p.rot * 0.3f;
+            float cs = cosf(rot), sn = sinf(rot);
+            float px[4] = { -0.46f, 0.46f, -0.46f, 0.46f };
+            float py[4] = { -0.50f, -0.50f, 0.50f, 0.50f };
+            float wx[4], wy[4];
+            for (int k = 0; k < 4; ++k) {
+                float lx = px[k] * sz, ly = py[k] * sz;
+                wx[k] = p.x + lx * cs - ly * sn;
+                wy[k] = p.y + lx * sn + ly * cs;
+            }
+            for (int k = 0; k < 3; ++k) {
+                drawLineAA(wx[k], wy[k], wx[k + 1], wy[k + 1], sz * 0.30f, 0xA9BCF0, op * 0.72f);
+            }
+            for (int k = 0; k < 3; ++k) {
+                drawLineAA(wx[k], wy[k], wx[k + 1], wy[k + 1], sz * 0.17f, 0x4D63B8, op);
+            }
+            continue;
+        }
+        if (p.type == P_NOTE) {
+            // A little eighth note, indigo or pink, with a creamy glow.
+            float sz = p.size;
+            float rot = p.rot * 0.35f;
+            float cs = cosf(rot), sn = sinf(rot);
+            auto tx = [&](float lx, float ly) { return p.x + lx * sz * cs - ly * sz * sn; };
+            auto ty = [&](float lx, float ly) { return p.y + lx * sz * sn + ly * sz * cs; };
+            bool pink = (p.phase > 3.05f);
+            uint32_t dark = pink ? 0xB84672u : 0x4259B8u;
+            uint32_t light = pink ? 0xF28DB2u : 0x728FE6u;
+            fillCircleAA(p.x, p.y, sz * 0.55f, 0xFFF1C6, op * 0.28f);
+            // Stem
+            drawLineAA(tx(0.28f, 0.20f), ty(0.28f, 0.20f), tx(0.28f, -0.55f), ty(0.28f, -0.55f),
+                       sz * 0.13f, dark, op);
+            // Flag
+            drawLineAA(tx(0.28f, -0.55f), ty(0.28f, -0.55f), tx(0.55f, -0.38f), ty(0.55f, -0.38f),
+                       sz * 0.12f, dark, op);
+            drawLineAA(tx(0.55f, -0.38f), ty(0.55f, -0.38f), tx(0.50f, -0.17f), ty(0.50f, -0.17f),
+                       sz * 0.11f, dark, op);
+            // Note head (tilted ellipse approximated by two overlapping discs)
+            drawLineAA(tx(-0.12f, 0.31f), ty(-0.12f, 0.31f), tx(0.20f, 0.31f), ty(0.20f, 0.31f),
+                       sz * 0.40f, dark, op);
+            drawLineAA(tx(-0.10f, 0.30f), ty(-0.10f, 0.30f), tx(0.18f, 0.30f), ty(0.18f, 0.30f),
+                       sz * 0.23f, light, op);
+            continue;
+        }
         float x = inK - 1.0f;
         float ease = 1.0f + 2.70158f * x * x * x + 1.70158f * x * x;
         float sizef = (p.size * (0.55f + 0.45f * ease)) * g_scale / 64.0f;
@@ -743,6 +1493,7 @@ static void renderScene() {
     drawPet();
     drawAmbientStars();
     drawParticles();
+    drawEatingScene();
     drawBubble();
 }
 
@@ -763,21 +1514,27 @@ static void computeHome(int& x, int& y) {
 }
 
 static void triggerPat() {
-    if (g_dragging) return;
+    if (g_dragging || g_eat.active) return;
+    cancelAction();
+    g_autoTimer = 11.0f;
     startHop(26.0f, 0.62f);
     spawnBurst(1);
     showBubble(pickClickPhrase());
 }
 
 static void triggerHeart() {
-    if (g_dragging) return;
+    if (g_dragging || g_eat.active) return;
+    cancelAction();
+    g_autoTimer = 11.0f;
     startHop(22.0f, 0.62f);
     spawnBurst(4);
     showBubble(12);
 }
 
 static void startStroll() {
-    if (g_dragging) return;
+    if (g_dragging || g_eat.active) return;
+    cancelAction();
+    g_autoTimer = 11.0f;
     RECT wa;
     if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) return;
     int margin = (int)lroundf(24.0f * g_scale);
@@ -805,6 +1562,8 @@ static void startStroll() {
 }
 
 static void goHome() {
+    cancelAction();
+    g_autoTimer = 11.0f;
     g_strolling = false;
     computeHome(g_winX, g_winY);
     if (g_hwnd) {
@@ -825,10 +1584,12 @@ static void toggleTopmost() {
 
 static void showAbout() {
     const wchar_t* text =
-        L"大肥鱼桌宠  1.0\n\n"
+        L"大肥鱼桌宠  1.1.0\n\n"
         L"桌面形象：根据你提供的「大肥鱼」Q版贴图抠绘，已去掉底部「鱼爱世人」字样并柔化裙摆收边。\n\n"
         L"形象考据：这是社区二创的 DeepSeek 鲸鱼娘 Q 版同人图，不是官方立绘；网上没有这张贴纸的公开原始模型。\n\n"
         L"相关真实建模资料：同角色存在多套 Live2D 模型 —— DS鼠控版 c_0120（形象原作：上善无形；女仆二创：ZipZipPipe；Live2D：B站 @氵六青；实测 247 个参数、28 个参数组、100 个部件、22 组物理、44 个表情、8 组动作）、YJackie-Li 的 DeepSeek-chan、hzbill 的「大肥鱼」等。详见 docs 文件夹里的《模型调研.md》。本程序不内置任何 Live2D 运行时与模型。\n\n"
+        L"新玩法：把文件拖到她身上，可以选「打开文件」或「删除文件（移到回收站）」；删除成功后大肥鱼会吃一大碗米饭作为回礼。\n\n"
+        L"表演时间：她会自己伸懒腰、转圈圈、跳舞、打盹（闭眼）和躲猫猫；右键「表演时间」可以点播或关闭自动表演。文件操作在后台线程执行，不会卡住动画。\n\n"
         L"实现：纯原生 Win32 C++（GDI+ 仅用于解码内嵌 PNG），无网络、无后台服务、无安装；只用 Windows 自带组件。\n\n"
         L"仅供个人非商业使用；插画与角色版权归原作者所有。";
     MessageBoxW(g_hwnd, text, L"关于 大肥鱼桌宠", MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
@@ -839,6 +1600,190 @@ static void quitApp() {
     if (g_hwnd) DestroyWindow(g_hwnd);
 }
 
+static std::wstring fileBaseName(const std::wstring& path) {
+    size_t slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+static std::wstring menuSafe(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size() + 4);
+    for (wchar_t c : s) {
+        if (c == L'&') out += L"&&";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+static void startEating() {
+    cancelAction();
+    g_autoTimer = 11.0f;
+    g_strolling = false;
+    g_mouseDown = false;
+    g_dragging = false;
+    g_hopT = -1.0f;
+    g_velX = 0.0f;
+    g_partCount = 0;
+    g_eat.active = true;
+    g_eat.t = 0.0f;
+    g_eat.celebrated = false;
+    g_eat.biteMask = 0;
+    showBubble(15);
+    trace("eat start");
+}
+
+static DWORD WINAPI fileWorker(LPVOID) {
+    // IFileOperation needs an initialized apartment on this worker thread.
+    // FOFX_RECYCLEONDELETE explicitly asks for the Recycle Bin instead of a
+    // permanent delete. The pet must also run at Medium integrity: Windows
+    // silently falls back to a permanent delete when a Low-integrity process
+    // (for example an exe copied inside a sandboxed workspace folder) tries
+    // to recycle.
+    HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    trace("file worker coinit=0x%08lx", (unsigned long)coHr);
+    FileJobResult r;
+    r.remove = g_fileJobRemove;
+    if (r.remove) {
+        IFileOperation* pfo = nullptr;
+        HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL,
+                                      IID_IFileOperation, (void**)&pfo);
+        if (SUCCEEDED(hr) && pfo) {
+            hr = pfo->SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+                                        | FOF_NOERRORUI | FOFX_RECYCLEONDELETE);
+        }
+        if (SUCCEEDED(hr) && pfo) {
+            for (const std::wstring& f : g_fileJobFiles) {
+                IShellItem* psi = nullptr;
+                hr = SHCreateItemFromParsingName(f.c_str(), nullptr, IID_IShellItem,
+                                                 (void**)&psi);
+                if (SUCCEEDED(hr) && psi) {
+                    hr = pfo->DeleteItem(psi, nullptr);
+                    psi->Release();
+                }
+                if (FAILED(hr)) break;
+            }
+            if (SUCCEEDED(hr)) hr = pfo->PerformOperations();
+            BOOL aborted = FALSE;
+            pfo->GetAnyOperationsAborted(&aborted);
+            r.rc = (int)hr;
+            r.aborted = (aborted != FALSE);
+            pfo->Release();
+        } else {
+            r.rc = (int)hr;
+            r.aborted = false;
+            if (pfo) pfo->Release();
+        }
+        if (r.rc == 0 && !r.aborted) r.opened = 1;
+        else r.failed = 1;
+        trace("delete hr=0x%08lx aborted=%d", (unsigned long)r.rc, (int)r.aborted);
+    } else {
+        for (const std::wstring& f : g_fileJobFiles) {
+            INT_PTR rs = (INT_PTR)ShellExecuteW(nullptr, L"open", f.c_str(), nullptr, nullptr,
+                                                SW_SHOWNORMAL);
+            if (rs > 32) ++r.opened;
+            else ++r.failed;
+        }
+        trace("open opened=%d failed=%d", r.opened, r.failed);
+    }
+    g_fileResult = r;
+    InterlockedExchange(&g_fileDoneFlag, 1);
+    if (g_hwnd) PostMessageW(g_hwnd, WM_FILE_DONE, 0, 0);
+    if (SUCCEEDED(coHr)) CoUninitialize();
+    return 0;
+}
+
+static void performFileAction(bool remove) {
+    if (g_pendingFiles.empty()) return;
+    if (g_fileJobActive) {
+        trace("file action ignored: previous job still running");
+        showBubble(17);
+        return;
+    }
+    g_fileJobFiles.clear();
+    g_fileJobFiles.swap(g_pendingFiles);
+    g_fileJobRemove = remove;
+    g_fileResult = FileJobResult();
+    InterlockedExchange(&g_fileDoneFlag, 0);
+    g_fileJobActive = true;
+    trace("file action remove=%d n=%d", (int)remove, (int)g_fileJobFiles.size());
+    HANDLE th = CreateThread(nullptr, 0, fileWorker, nullptr, 0, nullptr);
+    if (!th) {
+        DWORD err = GetLastError();
+        g_fileJobActive = false;
+        trace("file worker create failed err=%lu", err);
+        MessageBoxW(g_hwnd, L"无法创建后台任务，文件操作没有执行。",
+                    L"大肥鱼桌宠", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    } else {
+        CloseHandle(th);
+    }
+}
+
+static void handleFileDone() {
+    if (!g_fileJobActive) return;
+    if (InterlockedCompareExchange(&g_fileDoneFlag, 0, 0) == 0) return;
+    g_fileJobActive = false;
+    FileJobResult r = g_fileResult;
+    g_fileJobFiles.clear();
+    trace("file done remove=%d opened=%d failed=%d rc=0x%08lx aborted=%d",
+          (int)r.remove, r.opened, r.failed, r.rc, (int)r.aborted);
+    if (r.remove) {
+        if (r.rc == 0 && !r.aborted) {
+            startEating();
+        } else {
+            wchar_t msg[300];
+            swprintf(msg, 300,
+                     L"没能把这些文件送进回收站（错误码 0x%08X）。\n\n"
+                     L"文件可能正被占用、位于不能使用回收站的磁盘，或者没有权限。",
+                     (unsigned long)r.rc);
+            MessageBoxW(g_hwnd, msg, L"大肥鱼吃不动…", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+        }
+        return;
+    }
+    if (r.opened > 0) {
+        showBubble(14);
+        if (r.failed > 0) {
+            wchar_t msg[200];
+            swprintf(msg, 200, L"有 %d 个文件没能打开。\n\n"
+                     L"请确认文件仍然存在，并且 Windows 上有能打开它的程序。",
+                     r.failed);
+            MessageBoxW(g_hwnd, msg, L"大肥鱼桌宠", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+        }
+    } else {
+        MessageBoxW(g_hwnd,
+                    L"大肥鱼打不开这个文件…\n\n请确认它仍然存在，并且 Windows 上有能打开它的程序。",
+                    L"大肥鱼桌宠", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
+}
+
+static void queueIncomingPaths(const std::vector<std::wstring>& paths) {
+    g_pendingFiles.clear();
+    if (paths.size() > (size_t)MAX_DROP_FILES) {
+        showBubble(18);
+        return;
+    }
+    int skipped = 0;
+    for (const std::wstring& p : paths) {
+        DWORD attr = GetFileAttributesW(p.c_str());
+        if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            ++skipped;
+            continue;
+        }
+        if (g_pendingFiles.size() >= (size_t)MAX_DROP_FILES) {
+            g_pendingFiles.clear();
+            showBubble(18);
+            return;
+        }
+        g_pendingFiles.push_back(p);
+    }
+    trace("queue pending=%d skipped=%d", (int)g_pendingFiles.size(), skipped);
+    if (g_pendingFiles.empty()) {
+        if (skipped > 0) showBubble(17);
+        return;
+    }
+    showBubble(13);
+    if (g_hwnd) PostMessageW(g_hwnd, WM_DROP_MENU, 0, 0);
+}
+
 static void handleCommand(int cmd) {
     switch (cmd) {
         case CMD_PAT: triggerPat(); break;
@@ -847,6 +1792,19 @@ static void handleCommand(int cmd) {
         case CMD_HOME: goHome(); break;
         case CMD_TOPMOST: toggleTopmost(); break;
         case CMD_ABOUT: showAbout(); break;
+        case CMD_FILE_OPEN: performFileAction(false); break;
+        case CMD_FILE_DELETE: performFileAction(true); break;
+        case CMD_FILE_CANCEL: g_pendingFiles.clear(); break;
+        case CMD_ACT_STRETCH: startAction(ACT_STRETCH); break;
+        case CMD_ACT_SPIN: startAction(ACT_SPIN); break;
+        case CMD_ACT_DANCE: startAction(ACT_DANCE); break;
+        case CMD_ACT_DOZE: startAction(ACT_DOZE); break;
+        case CMD_ACT_PEEK: startAction(ACT_PEEK); break;
+        case CMD_AUTO_TOGGLE:
+            g_autoAct = !g_autoAct;
+            g_autoTimer = g_autoAct ? 4.0f : 11.0f;
+            trace("auto action=%d", (int)g_autoAct);
+            break;
         case CMD_EXIT: quitApp(); break;
         default: break;
     }
@@ -861,6 +1819,19 @@ static void showMenu() {
     AppendMenuW(menu, MF_STRING, CMD_HEART, L"送她一颗爱心(&H)");
     AppendMenuW(menu, MF_STRING, CMD_STROLL, L"去散散步(&W)");
     AppendMenuW(menu, MF_STRING, CMD_HOME, L"回到右下角(&R)");
+    HMENU perf = CreatePopupMenu();
+    if (perf) {
+        UINT gray = g_eat.active ? MF_GRAYED : 0;
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_STRETCH, L"伸个懒腰(&S)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_SPIN, L"转圈圈(&P)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_DANCE, L"跳个舞(&D)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_DOZE, L"打个盹儿(&Z)");
+        AppendMenuW(perf, MF_STRING | gray, CMD_ACT_PEEK, L"躲猫猫(&K)");
+        AppendMenuW(perf, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(perf, MF_STRING | (g_autoAct ? MF_CHECKED : MF_UNCHECKED),
+                    CMD_AUTO_TOGGLE, L"自动表演(&U)");
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)perf, L"表演时间(&S)");
+    }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (g_topmost ? MF_CHECKED : MF_UNCHECKED), CMD_TOPMOST, L"总在最前(&T)");
     AppendMenuW(menu, MF_STRING, CMD_ABOUT, L"关于(&A)");
@@ -872,6 +1843,63 @@ static void showMenu() {
     DestroyMenu(menu);
     if (cmd != 0) handleCommand(cmd);
     PostMessageW(g_hwnd, WM_NULL, 0, 0);
+}
+
+static void showFileMenu() {
+    if (g_pendingFiles.empty()) return;
+    POINT pt;
+    GetCursorPos(&pt);
+    HMENU menu = CreatePopupMenu();
+    if (!menu) {
+        g_pendingFiles.clear();
+        return;
+    }
+    int n = (int)g_pendingFiles.size();
+    std::wstring header;
+    if (n == 1) {
+        std::wstring name = fileBaseName(g_pendingFiles[0]);
+        if (name.size() > 22) name = name.substr(0, 20) + L"…";
+        header = L"收到：" + menuSafe(name);
+    } else {
+        wchar_t hb[64];
+        swprintf(hb, 64, L"收到 %d 个文件", n);
+        header = hb;
+    }
+    AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, header.c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (g_fileJobActive) {
+        AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"上一个文件还在处理中…");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        SetForegroundWindow(g_hwnd);
+        TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                       pt.x, pt.y, 0, g_hwnd, nullptr);
+        DestroyMenu(menu);
+        PostMessageW(g_hwnd, WM_NULL, 0, 0);
+        g_pendingFiles.clear();
+        return;
+    }
+    wchar_t openLabel[80], delLabel[96];
+    if (n == 1) {
+        wcscpy(openLabel, L"打开文件(&O)");
+        wcscpy(delLabel, L"删除文件（移到回收站）(&D)");
+    } else {
+        swprintf(openLabel, 80, L"打开这 %d 个文件(&O)", n);
+        swprintf(delLabel, 96, L"删除这 %d 个文件（移到回收站）(&D)", n);
+    }
+    AppendMenuW(menu, MF_STRING, CMD_FILE_OPEN, openLabel);
+    AppendMenuW(menu, MF_STRING, CMD_FILE_DELETE, delLabel);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_FILE_CANCEL, L"取消(&C)");
+    SetForegroundWindow(g_hwnd);
+    int cmd = (int)TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                  pt.x, pt.y, 0, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    PostMessageW(g_hwnd, WM_NULL, 0, 0);
+    if (cmd == CMD_FILE_OPEN || cmd == CMD_FILE_DELETE) {
+        handleCommand(cmd);
+    } else {
+        g_pendingFiles.clear();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -905,7 +1933,8 @@ static void tick() {
     double dt = now - g_lastTick;
     // 空闲时 (~22 fps) 少画几帧省 CPU；气泡、粒子、跳跃、散步、拖动时保持 ~30 fps。
     bool busy = g_bubble.active || g_partCount > 0 || g_hopT >= 0.0f || g_strolling ||
-                g_dragging || g_mouseDown || std::fabs(g_dragTilt) > 0.004f;
+                g_dragging || g_mouseDown || std::fabs(g_dragTilt) > 0.004f || g_eat.active ||
+                g_act.active;
     if (dt < (busy ? 0.026 : 0.040)) return;
     if (dt > 0.08) dt = 0.08;
     g_lastTick = now;
@@ -921,6 +1950,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
 
         case WM_LBUTTONDOWN: {
+            if (g_eat.active) return 0;
+            cancelAction();
+            g_autoTimer = 11.0f;
             SetCapture(hwnd);
             g_mouseDown = true;
             g_dragging = false;
@@ -1007,6 +2039,41 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             showMenu();
             return 0;
 
+        case WM_DROPFILES: {
+            HDROP hDrop = (HDROP)wParam;
+            UINT count = DragQueryFileW(hDrop, 0xFFFFFFFFu, nullptr, 0);
+            trace("drop count=%u", count);
+            if (count > (UINT)MAX_DROP_FILES) {
+                DragFinish(hDrop);
+                g_pendingFiles.clear();
+                showBubble(18);
+                return 0;
+            }
+            std::vector<std::wstring> files;
+            files.reserve(count);
+            for (UINT i = 0; i < count; ++i) {
+                UINT len = DragQueryFileW(hDrop, i, nullptr, 0);
+                if (len == 0) continue;
+                std::wstring path((size_t)len + 1, L'\0');
+                UINT got = DragQueryFileW(hDrop, i, &path[0], len + 1);
+                if (got > 0) {
+                    path.resize((size_t)got);
+                    files.push_back(std::move(path));
+                }
+            }
+            DragFinish(hDrop);
+            queueIncomingPaths(files);
+            return 0;
+        }
+
+        case WM_DROP_MENU:
+            showFileMenu();
+            return 0;
+
+        case WM_FILE_DONE:
+            handleFileDone();
+            return 0;
+
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
 
@@ -1088,6 +2155,51 @@ static bool runSnapshot(const wchar_t* path, int shot) {
             spawnBurst(1);
             sim(19);
             break;
+        case 5:
+            g_time = 0.35;
+            startEating();
+            sim(26);
+            break;
+        case 6:
+            g_time = 0.35;
+            startEating();
+            sim(74);
+            break;
+        case 7:
+            g_time = 0.35;
+            startEating();
+            sim(244);
+            break;
+        case 8:
+            g_time = 0.35;
+            startAction(ACT_STRETCH);
+            sim(86);
+            break;
+        case 9:
+            g_time = 0.35;
+            startAction(ACT_SPIN);
+            sim(25);
+            break;
+        case 10:
+            g_time = 0.35;
+            startAction(ACT_DANCE);
+            sim(66);
+            break;
+        case 11:
+            g_time = 0.35;
+            startAction(ACT_DOZE);
+            sim(210);
+            break;
+        case 12:
+            g_time = 0.35;
+            startAction(ACT_PEEK);
+            sim(122);
+            break;
+        case 13:
+            g_time = 0.35;
+            startAction(ACT_PEEK);
+            sim(101); // fully ducked: the pet and bubble must be invisible
+            break;
         default:
             sim(60);
             break;
@@ -1116,6 +2228,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const wchar_t* snapPath = nullptr;
     int shot = 0;
+    const wchar_t* testAction = nullptr;
+    const wchar_t* testPath = nullptr;
+    bool testDrop = false;
     if (argv) {
         for (int i = 1; i < argc; ++i) {
             if (wcscmp(argv[i], L"--snapshot") == 0 && i + 1 < argc) {
@@ -1124,6 +2239,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
                 shot = _wtoi(argv[++i]);
             } else if (wcscmp(argv[i], L"--trace") == 0 && i + 1 < argc) {
                 wcsncpy(g_tracePath, argv[++i], MAX_PATH - 1);
+            } else if (wcscmp(argv[i], L"--file-action") == 0 && i + 2 < argc) {
+                testAction = argv[++i];
+                testPath = argv[++i];
+            } else if (wcscmp(argv[i], L"--drop-test") == 0 && i + 1 < argc) {
+                testPath = argv[++i];
+                testDrop = true;
+            } else if (wcscmp(argv[i], L"--auto-test") == 0) {
+                g_autoTest = true;
             }
         }
     }
@@ -1155,6 +2278,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         Gdiplus::GdiplusShutdown(g_gdipToken);
         return 1;
     }
+    bool sleepOk = loadPngResource(IDR_SLEEP, g_sleep, g_sleepW, g_sleepH);
+    trace("sleep ok=%d %dx%d", (int)sleepOk, g_sleepW, g_sleepH);
     if (!createCanvas()) {
         trace("canvas failed err=%lu", GetLastError());
         MessageBoxW(nullptr, L"无法创建绘图画布（内存不足）。", L"大肥鱼桌宠", MB_OK | MB_ICONERROR);
@@ -1211,6 +2336,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
         return 1;
     }
     trace("window=%p", (void*)g_hwnd);
+    DragAcceptFiles(g_hwnd, TRUE);
 
     // First frame: greeting bubble + sparkles, then show without stealing focus.
     resetScene();
@@ -1224,6 +2350,36 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int) {
     trace("tray ok=%d", (int)g_trayOk);
     g_lastTick = qpcNow();
     SetTimer(g_hwnd, TIMER_ID, 15, nullptr);
+
+    // Local test hooks (same spirit as --snapshot): --drop-test <path> posts
+    // a real WM_DROPFILES message (including the HDROP block) so the whole
+    // drop -> menu path is exercised; --file-action open|delete <path> runs
+    // the chosen action directly so the shell side can be verified.
+    if (testAction && testPath) {
+        g_pendingFiles.assign(1, std::wstring(testPath));
+        performFileAction(wcscmp(testAction, L"delete") == 0);
+    } else if (testDrop && testPath) {
+        std::wstring dropped(testPath);
+        size_t bytes = sizeof(DROPFILES) + (dropped.size() + 2) * sizeof(wchar_t);
+        HGLOBAL hDrop = GlobalAlloc(GHND, bytes);
+        if (hDrop) {
+            DROPFILES* df = (DROPFILES*)GlobalLock(hDrop);
+            if (df) {
+                std::memset(df, 0, sizeof(DROPFILES));
+                df->pFiles = sizeof(DROPFILES);
+                df->fWide = TRUE;
+                wchar_t* dst = (wchar_t*)((char*)df + sizeof(DROPFILES));
+                memcpy(dst, dropped.c_str(), (dropped.size() + 1) * sizeof(wchar_t));
+                dst[dropped.size() + 1] = L'\0';
+                GlobalUnlock(hDrop);
+                if (!PostMessageW(g_hwnd, WM_DROPFILES, (WPARAM)hDrop, 0)) {
+                    GlobalFree(hDrop);
+                }
+            } else {
+                GlobalFree(hDrop);
+            }
+        }
+    }
 
     MSG msg;
     BOOL gm;

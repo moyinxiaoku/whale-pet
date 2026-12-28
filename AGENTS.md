@@ -22,7 +22,7 @@
 - **PATCH +1**：缺陷修复、文案/文档/README 调整、小性能优化、不影响用法的维护改动（例如 `1.0.1`）。
 - **MINOR +1**：新增向后兼容的用户可见功能、交互或素材，PATCH 归零（例如 `1.1.0`）。
 - **MAJOR +1**：不兼容的改动，例如删除或改变已有操作方式、文件布局或配置约定（例如 `2.0.0`）。
-- 每次递增只选其中一级，不能跳号；v1.0.0 是当前基线。
+- 每次递增只选其中一级，不能跳号；v1.0.0 是首个基线版本。
 
 ## 发布操作清单
 
@@ -32,11 +32,13 @@
 4. 打标签并推送：`git tag -a v1.0.1 -m "v1.0.1"`，然后 `git push origin main`、`git push origin v1.0.1`。
 5. 创建 Release：标题用 `v1.0.1 - 大肥鱼桌宠`，说明用该版本在 `CHANGELOG.md` 中的条目，附件为 `dist\大肥鱼桌宠.exe`。
 6. 验证远端：`git ls-remote --tags origin`、`gh release view v1.0.1`，并确认 `origin/main` 指向刚推送的提交。
-7. 如果为本次授权临时下载了便携工具：发布完记着撤销临时 OAuth Token、删除临时工具和令牌文件，不要留下指向临时目录的全局 Git 配置。Windows 凭据管理器里原有的 `moyinxiaoku` 旧凭据已失效，需要时按浏览器设备码重新授权。
+7. 本机已配置持久的 Git / GitHub 工具和登录，**发布完成后不要撤销登录或删除工具**；见下面「其他约定」。
 
 ## 其他约定
 
 - 运行环境以 Windows 为准；`tools/build.ps1` 为兼容 Windows PowerShell 5.1 保持纯 ASCII，修改时不要引入无 BOM 的非 ASCII 字符。
 - 本机运行与重建依赖：MinGW-w64（`D:\w64devkit\bin`）；只有 `-RebuildAssets` 才需要 Python 3 + Pillow + numpy。
 - 重新编译前先退出桌宠，避免 exe 被占用导致链接失败。
+- 本机 GitHub 工具（持久保留）：`C:\Users\moyin\AppData\Local\Programs\GitHubTools\git\cmd\git.exe` 和 `C:\Users\moyin\AppData\Local\Programs\GitHubTools\gh\bin\gh.exe`；登录已保存在 Windows 凭据管理器（`gh auth status` 可查），不要撤销。若登录失效，用 `gh auth login --web` 按浏览器设备码重新授权。
+- 本机运行入口：桌面快捷方式 **大肥鱼桌宠** 指向安装副本 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe`。因为 `D:\Doubao` 带 Low 完整性标签，从该工作区的 `dist` 直接运行会导致回收站失效（API 成功但文件被永久删除）；重新构建后请把新的 `dist\大肥鱼桌宠.exe` 复制覆盖安装副本并重启，不要改回直接运行 `dist`。
 - 仓库是公开的：README 保留了“仅供个人非商业使用、角色与插画版权归原作者”的说明；不要新增未经授权的素材，也不要擅自更改许可声明。
