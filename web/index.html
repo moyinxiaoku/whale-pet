@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>大肥鱼桌宠</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="stage" aria-label="大肥鱼桌宠"></div>
+
+<div id="bubble" role="status" aria-live="polite"><span id="bubbleText"></span></div>
+
+<div id="dropHint" class="drop-hint">
+  <span class="drop-ico">🍚</span>
+  <span>松手以后，打开还是删除呢？</span>
+</div>
+
+<div id="eatHint" class="eat-hint">啊呜啊呜——干饭中！</div>
+
+<div id="riceScene" aria-hidden="true">
+  <svg viewBox="0 0 360 310" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="bowlGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffffff"/>
+        <stop offset="0.42" stop-color="#f2fbff"/>
+        <stop offset="0.78" stop-color="#c9e9f8"/>
+        <stop offset="1" stop-color="#a9d5e9"/>
+      </linearGradient>
+      <linearGradient id="riceGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffffff"/>
+        <stop offset="0.7" stop-color="#fbfdfb"/>
+        <stop offset="1" stop-color="#e9f1ea"/>
+      </linearGradient>
+      <linearGradient id="chopGrad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#c98e58"/>
+        <stop offset="0.5" stop-color="#a96738"/>
+        <stop offset="1" stop-color="#7e4a29"/>
+      </linearGradient>
+      <radialGradient id="moundShade" cx="0.5" cy="0.35" r="0.7">
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+        <stop offset="0.65" stop-color="#ffffff" stop-opacity="0"/>
+        <stop offset="1" stop-color="#b8c9c0" stop-opacity="0.35"/>
+      </radialGradient>
+      <clipPath id="moundClip"><path d="M58 160 C70 98 116 62 180 60 C244 62 290 98 302 160 C262 182 98 182 58 160 Z"/></clipPath>
+    </defs>
+
+    <g id="steam" fill="none" stroke="#ffffff" stroke-linecap="round" stroke-width="9" opacity="0.78">
+      <path class="steam s1" d="M132 104 C112 82 152 68 132 44"/>
+      <path class="steam s2" d="M184 96 C166 70 204 56 186 28"/>
+      <path class="steam s3" d="M236 102 C218 82 252 68 236 48"/>
+    </g>
+
+    <g id="bowlGroup">
+      <ellipse cx="182" cy="274" rx="142" ry="18" fill="#1a3a52" opacity="0.22"/>
+      <g id="bowlBody">
+        <path d="M46 164 C52 222 84 258 180 262 C276 258 308 222 314 164 C260 188 100 188 46 164 Z" fill="url(#bowlGrad)" stroke="#4e86ae" stroke-width="4" stroke-linejoin="round"/>
+        <path d="M46 164 C100 188 260 188 314 164" fill="none" stroke="#4e86ae" stroke-width="6" opacity="0.55"/>
+        <path d="M68 212 C110 232 250 232 292 212" fill="none" stroke="#7ab6db" stroke-width="6" opacity="0.7" stroke-linecap="round"/>
+        <path d="M86 238 C128 252 232 252 274 238" fill="none" stroke="#9bcde8" stroke-width="5" opacity="0.85" stroke-linecap="round"/>
+        <path d="M64 198 q18 -16 36 0 t36 0 t36 0 t36 0 t36 0 t36 0" fill="none" stroke="#6aa6cf" stroke-width="5" opacity="0.6" stroke-linecap="round"/>
+        <g id="bowlWhale" transform="translate(154 213)">
+          <path d="M0 14 C10 -4 42 -6 58 9 C68 18 62 32 44 33 L6 31 C2 28 0 21 0 14 Z" fill="#4a82ab"/>
+          <path d="M58 18 C72 6 82 4 92 8 C86 20 76 26 62 27 Z" fill="#4a82ab"/>
+          <circle cx="21" cy="14" r="3.4" fill="#ffffff"/>
+          <path d="M14 38 C20 32 28 32 34 38" fill="none" stroke="#6ba2c7" stroke-width="4" stroke-linecap="round"/>
+        </g>
+        <text x="180" y="204" text-anchor="middle" font-family="Microsoft YaHei UI, Microsoft YaHei, sans-serif" font-size="15" font-weight="700" fill="#4e86ae" opacity="0.92">大碗白米饭</text>
+      </g>
+
+      <ellipse cx="180" cy="164" rx="134" ry="27" fill="#e9f7fd" stroke="#4e86ae" stroke-width="4"/>
+
+      <g id="riceMound">
+        <path d="M58 160 C70 98 116 62 180 60 C244 62 290 98 302 160 C262 182 98 182 58 160 Z" fill="url(#riceGrad)" stroke="#dce7df" stroke-width="2.5"/>
+        <g id="riceGrains" clip-path="url(#moundClip)"></g>
+        <path d="M58 160 C70 98 116 62 180 60 C244 62 290 98 302 160 C262 182 98 182 58 160 Z" fill="url(#moundShade)" opacity="0.9"/>
+      </g>
+
+      <g id="emptyNote" opacity="0">
+        <text x="180" y="136" text-anchor="middle" font-family="Microsoft YaHei UI, Microsoft YaHei, sans-serif" font-size="27" font-weight="800" fill="#ef8aa5">吃 光 光 ！</text>
+        <text x="180" y="132" text-anchor="middle" font-size="36">✨</text>
+      </g>
+
+      <g id="chopsticks">
+        <g transform="rotate(28 300 24)">
+          <rect x="24" y="20" width="330" height="10" rx="5" fill="url(#chopGrad)"/>
+          <rect x="30" y="36" width="330" height="10" rx="5" fill="url(#chopGrad)"/>
+          <g id="riceClump" transform="translate(22 16)">
+            <ellipse cx="0" cy="2" rx="18" ry="12" fill="#ffffff" stroke="#e2ebe5" stroke-width="2"/>
+            <ellipse cx="-10" cy="-2" rx="10" ry="7" fill="#ffffff"/>
+            <ellipse cx="8" cy="-4" rx="11" ry="7" fill="#ffffff"/>
+            <ellipse cx="2" cy="-10" rx="8" ry="6" fill="#ffffff"/>
+          </g>
+        </g>
+      </g>
+    </g>
+  </svg>
+</div>
+
+<div id="loading"><div class="load-card"><span class="load-whale">🐳</span><span id="loadText">正在叫醒大肥鱼…</span></div></div>
+<div id="fatal" class="fatal"></div>
+
+<script>
+  window.__bootErrors = [];
+  window.addEventListener('error', function (e) { window.__bootErrors.push(String(e.message || e)); });
+</script>
+<script src="vendor/live2dcubismcore.min.js"></script>
+<script src="vendor/live2d-vendor.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

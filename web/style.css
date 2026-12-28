@@ -1,0 +1,161 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+  background: transparent; user-select: none; -webkit-user-select: none;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  cursor: grab; touch-action: none;
+}
+body.dragging { cursor: grabbing; }
+body.busy { cursor: progress; }
+body.eating { cursor: default; }
+#stage { position: absolute; inset: 0; width: 100%; height: 100%; }
+#stage canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+body.react #stage { animation: patBounce .52s cubic-bezier(.28,.84,.42,1); }
+@keyframes patBounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  32% { transform: translateY(-5px) scale(1.012); }
+  66% { transform: translateY(1px) scale(.997); }
+}
+
+/* speech bubble */
+#bubble {
+  position: absolute; left: 50%; top: 1.4%; transform: translate(-50%, -8px) scale(0.9);
+  max-width: 82%; min-width: 86px; padding: 8px 15px 9px;
+  background: rgba(255, 252, 247, 0.97); color: #4a3b35;
+  border: 2px solid rgba(232, 160, 173, 0.85); border-radius: 17px;
+  box-shadow: 0 5px 14px rgba(84, 48, 40, 0.22), inset 0 1px 0 #fff;
+  font-size: 13.5px; font-weight: 600; line-height: 1.4; text-align: center;
+  letter-spacing: 0.02em; white-space: normal; pointer-events: none;
+  opacity: 0; transition: opacity .18s ease, transform .2s cubic-bezier(.2,1.4,.4,1);
+  z-index: 20; word-break: break-word;
+}
+#bubble::after {
+  content: ""; position: absolute; left: 50%; bottom: -8px; width: 13px; height: 13px;
+  background: rgba(255, 252, 247, 0.97); border-right: 2px solid rgba(232, 160, 173, 0.85);
+  border-bottom: 2px solid rgba(232, 160, 173, 0.85); transform: translateX(-50%) rotate(45deg);
+  border-bottom-right-radius: 3px;
+}
+#bubble.on { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+/* drag hover hint */
+.drop-hint {
+  position: absolute; left: 50%; top: 11%; transform: translate(-50%, -6px) scale(.95);
+  display: flex; align-items: center; gap: 7px; padding: 8px 15px;
+  border-radius: 999px; border: 1.5px dashed #ee9bb0; background: rgba(255, 249, 244, 0.96);
+  color: #9a475b; font-size: 13px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 5px 14px rgba(90, 47, 55, 0.18); pointer-events: none; z-index: 22;
+  opacity: 0; transition: opacity .16s ease, transform .18s ease;
+}
+.drop-hint .drop-ico { font-size: 17px; }
+body.dropping .drop-hint { opacity: 1; transform: translate(-50%, 0) scale(1); }
+body.dropping #bubble { opacity: 0; }
+
+/* small badge while eating */
+.eat-hint {
+  position: absolute; left: 50%; top: 4%; transform: translate(-50%, -4px) scale(.9);
+  padding: 7px 14px; border-radius: 999px; background: rgba(255, 248, 240, .97);
+  border: 1.5px solid #f0b56d; color: #b26a27; font-weight: 700; font-size: 13px;
+  white-space: nowrap; pointer-events: none; z-index: 23; opacity: 0;
+  transition: opacity .18s ease, transform .2s cubic-bezier(.2,1.4,.4,1);
+  box-shadow: 0 4px 12px rgba(92, 56, 21, .18);
+}
+body.eating .eat-hint { opacity: 1; transform: translate(-50%, 0) scale(1); }
+body.eating #bubble { opacity: 0; }
+
+/* ============ big bowl of rice ============ */
+#riceScene {
+  position: absolute; left: 50%; bottom: -5%; width: 68%; max-width: 92%;
+  transform: translate(-50%, 115%) rotate(0.01deg); transform-origin: 50% 100%;
+  pointer-events: none; z-index: 18; opacity: 0;
+  filter: drop-shadow(0 9px 9px rgba(45, 38, 45, 0.22));
+  transition: opacity .12s linear;
+}
+#riceScene svg { display: block; width: 100%; height: auto; overflow: visible; }
+#riceScene.show { opacity: 1; animation: bowlEnter .46s cubic-bezier(.18,.9,.3,1.06) both; }
+#riceScene.leaving { opacity: 0; transform: translate(-50%, 118%) rotate(0.01deg); transition: opacity .25s ease, transform .36s cubic-bezier(.5,0,.8,.35); }
+body.eating #stage { animation: nomNom 1.05s ease-in-out .35s 3; transform-origin: 50% 90%; }
+
+@keyframes bowlEnter {
+  0% { opacity: 0; transform: translate(-50%, 118%) scale(.9) rotate(-7deg); }
+  70% { opacity: 1; transform: translate(-50%, -2%) scale(1.02) rotate(1.5deg); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1) rotate(0); }
+}
+@keyframes nomNom {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  35% { transform: translateY(-7px) rotate(-1.3deg); }
+  70% { transform: translateY(-3px) rotate(1.2deg); }
+}
+#riceScene.show #riceMound { animation: moundDown 3.75s .42s cubic-bezier(.45,.05,.6,.95) forwards; transform-origin: 180px 164px; }
+#riceScene.show #riceClump { animation: clumpPick .78s .5s ease-in-out 4 both; transform-origin: 0 0; }
+#riceScene.show #chopsticks { animation: chopDip .78s .5s ease-in-out 4 both; transform-origin: 310px 40px; }
+#riceScene.show #bowlGroup { animation: bowlWobble .78s .5s ease-in-out 4 both; transform-origin: 180px 240px; }
+#riceScene.show .steam { opacity: .8; animation: steamRise 1.5s ease-in-out infinite alternate; }
+#riceScene.show .s2 { animation-delay: .35s; animation-duration: 1.8s; }
+#riceScene.show .s3 { animation-delay: .7s; animation-duration: 1.65s; }
+#riceScene.show #emptyNote { animation: noteIn .45s 3.9s ease-out both; }
+#riceScene.show #emptyNote text:first-child { animation: noteWiggle .6s 4.35s ease-in-out 2 alternate; transform-origin: 180px 136px; }
+#riceScene.show #emptyNote text:last-child { animation: sparkleTwinkle .5s 4.2s ease-in-out infinite alternate; transform-origin: 180px 132px; }
+#riceScene.show #riceMound { animation-name: moundDown; }
+
+@keyframes moundDown {
+  0% { transform: scale(1, 1); }
+  12% { transform: scale(.97, .9); }
+  26% { transform: scale(.9, .74); }
+  42% { transform: scale(.83, .61); }
+  60% { transform: scale(.7, .43); }
+  78% { transform: scale(.58, .29); }
+  100% { transform: scale(.46, .12); opacity: .55; }
+}
+@keyframes chopDip {
+  0%, 100% { transform: translate(0, 0) rotate(0deg); }
+  45% { transform: translate(-52px, -34px) rotate(-7deg); }
+  62% { transform: translate(-70px, -52px) rotate(-12deg); }
+}
+@keyframes bowlWobble {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  40% { transform: rotate(-2.1deg) translateY(-2px); }
+  75% { transform: rotate(1.2deg) translateY(1px); }
+}
+@keyframes clumpPick {
+  0%, 100% { transform: translate(22px, 16px) scale(1); opacity: 1; }
+  35% { transform: translate(22px, 16px) scale(.82); opacity: .95; }
+  60% { transform: translate(22px, 16px) scale(.55); opacity: 0; }
+}
+@keyframes steamRise {
+  0% { transform: translateY(5px); opacity: .25; }
+  50% { opacity: .85; }
+  100% { transform: translateY(-9px); opacity: .35; }
+}
+@keyframes noteIn {
+  0% { opacity: 0; transform: translateY(12px) scale(.88); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes noteWiggle {
+  from { transform: rotate(-3deg) scale(1); }
+  to { transform: rotate(3deg) scale(1.04); }
+}
+@keyframes sparkleTwinkle {
+  from { opacity: .3; transform: scale(.75) rotate(-8deg); }
+  to { opacity: 1; transform: scale(1.12) rotate(8deg); }
+}
+
+/* loading + errors */
+#loading {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  z-index: 30; background: transparent; pointer-events: none;
+  transition: opacity .3s ease;
+}
+#loading.hide { opacity: 0; }
+.load-card {
+  display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  background: rgba(255, 251, 246, 0.96); border: 1.5px solid #e8b5bf; border-radius: 16px;
+  box-shadow: 0 6px 16px rgba(60, 36, 37, 0.18); color: #5d4b46; font-size: 13px; font-weight: 600;
+}
+.load-whale { font-size: 20px; display: inline-block; animation: bob 1s ease-in-out infinite alternate; }
+@keyframes bob { from { transform: translateY(2px) rotate(-6deg); } to { transform: translateY(-3px) rotate(6deg); } }
+.fatal {
+  display: none; position: absolute; left: 6%; right: 6%; top: 30%; z-index: 40;
+  padding: 14px 16px; border-radius: 14px; background: #fff6f5; border: 1px solid #e8a7a2;
+  color: #8d3f38; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+}
+.fatal.show { display: block; }

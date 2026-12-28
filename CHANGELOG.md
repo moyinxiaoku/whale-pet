@@ -2,6 +2,29 @@
 
 本项目从 v1.0.0 起，每次改动都按语义化版本发布；每个版本都对应 GitHub 上同名的 tag 与 Release。版本号规则和发布流程见 [`AGENTS.md`](AGENTS.md)。
 
+## v1.3.0 — 2026-12-28
+
+### 新增与变更
+
+- **真正的 Live2D 模型**：桌宠换成来自 A8Chann「DS鼠控版」的真实 c_0120 模型（Cubism 5：247 个参数、100 个部件、8 个动作组、44 个表情/装扮）。不再显示平面贴图，也不再自己画手势；待机由模型 Idle 动作驱动，7 个表演（锤子、吹泡泡糖、鲸鱼喷水、掏手机、自拍、快速自拍、挤番茄酱）和 44 个表情/装扮由 `.motion3.json` / `.exp3.json` 播放，支持点击互动、拖动、随机卖萌、自动卖萌与右键点播。
+- **透明组合式窗口**：改用 WebView2 `CompositionController` + DirectComposition + `WS_EX_NOREDIRECTIONBITMAP`，取代颜色键透明（颜色键会让整个窗口鼠标穿透）。页面使用 PIXI 渲染，Cubism Core 与渲染库全部本地打包，不联网。
+- **完整交互**：左键点击 → 随机台词 + 反应表情/爱心；按住拖动；右键菜单（打招呼、摸摸头、动作、表情与装扮、随机卖萌、自动卖萌、回到右下角、大小、关于、退出）；托盘左键打招呼 / 右键菜单；单实例、始终置顶。
+- **大小 50%–200%**：预设 50–200% 与 ±5% 微调，支持 `Ctrl + 滚轮` 以鼠标位置为锚点缩放；以脚底/鼠标为锚点收进当前显示器工作区，持久化到 `HKCU\Software\DaFeiYuPet\Zoom`。自动卖萌开关写入 `HKCU\Software\DaFeiYuPet\Auto`。
+- **文件拖入**：拖入文件后弹出菜单，可选择「打开」（系统默认应用，最多 20 个）或「删除（送进回收站，喂大肥鱼）」；删除使用 `Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(...SendToRecycleBin)`，随后播放 5.2 秒的大碗米饭干饭动画与台词「吃光啦！好满足～」。文件夹会被提示「吃不下」，打开/删除在工作线程执行、不阻塞动画，干饭期间忽略点击与右键。
+- **移除旧原生实现**：删除 `src/app.cpp`、`src/app.rc`、`src/resource.h`、旧气泡/平面素材与 `make_*.py` 素材脚本；仓库现在只有一个构建脚本 `tools/build.ps1`（.NET Framework `csc`，无需 MinGW / Python / Node），运行时要求 Windows 10/11 x64 + WebView2 Runtime。
+- **资源与取舍**：exe 4,444,672 字节（单文件内嵌 WebView2 SDK、web 与模型）；`web/` 原始素材 5,208,931 字节 / 67 个文件；首次运行后 `%LOCALAPPDATA%\DaFeiYuPet\` 约 36.41 MB / 343 个文件；安装副本目录 9.39 MB / 69 个文件。默认 WebView2 参数优先省内存（单进程、软件渲染、低端模式、JS 堆 16 MB、页面 resolution 1 / 30 FPS）；实测空闲稳态所有进程工作集约 293–391 MB、私有内存约 404–415 MB、CPU 约 1.35–1.46 个核心。需要更低 CPU 时可用 `WHALE_PET_BROWSER_ARGS` 切换到多进程 + GPU 模式（本机约 618 MB 工作集 / 506 MB 私有 / 约 25% 单核）。**这是真实 Live2D 方案的运行时开销，内存比 v1.2.0 原生版高约两个数量级。**
+
+### 发布与验证
+
+- **构建**：`tools/build.ps1` 重新构建成功，无警告；exe 4,444,672 字节，SHA-256 `1F62F4D9284A19CA53795E623F5B008824A799393975860A92494EAA722D0402`。复制到 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe` 后哈希一致。
+- **启动与日志**：安装副本启动 PID 13304，`last-run.log` 记录 `startup dpi=1.25 size=500x585 loc=1400,475 screen={X=0,Y=0,Width=1920,Height=1080}` → `composition page navigating` → `page ready`。
+- **真机交互**：DPI-aware 全屏 1920×1080 抓拍验证透明合成正确；真实鼠标点击 (1565,690) 后弹出新气泡并切换反应表情/动作，`docs/preview.png` 与 `docs/gallery.jpg` 为最终版实拍；右键菜单实测可打开并显示大小子菜单、动作与 44 个表情；`Ctrl + 滚轮` 实测 500×585 → 575×673、`Zoom=115`，再缩放可回 100%；拖动实测可跟随指针移动；`WM_DROPFILES`/OLE 拖放实测可弹出菜单并选择打开/删除。
+- **文件操作实测**：从普通完整性目录（`%TEMP%` 中启动的拖放助手）向安装副本拖入文件，日志出现 `dragenter` / `dragdrop` / `drop menu` 记录；删除 `test6.txt` 后系统回收站中能找到该文件，干饭动画播放并自动回到待机；打开 `.txt` 时 Windows 弹出「打开方式」选择框（本机该类型无默认程序），打开 `.exe` 成功启动；多文件与取消菜单正常。
+- **Live2D 验证**：逐个截图检查了 Idle、锤子、吹泡泡糖、鲸鱼喷水、掏手机、自拍、快速自拍、挤番茄酱、墨镜、脸红/爱心眼等表情；`Hammer` 动作中举锤与锤击声画同步；修正了表情管理器 elapsed 时间单位（毫秒）以及 44 个中文表情名到 `exp3` 文件的映射（此前「随机卖萌」找不到英文文件名，会提示「这个表情我还没准备好呢…」）。
+- **性能实测**：见上「资源与取舍」；CPU 样本取 6 秒窗口，内存取安装副本稳定后全部宿主/WebView2 进程合计。
+- **文档**：重写 README 为 v1.3.0；更新 `docs/preview.png`、新增 `docs/gallery.jpg`；删除旧原生 `docs/actions.jpg`、`docs/idle.jpg`、`docs/states.jpg`；两份历史调研文档顶部加上 v1.3.0 说明。
+- **已知限制**：远程桌面/部分虚拟显卡可能无法透明；Windows 10 需另装 WebView2 Runtime；未签名 exe 可能触发 SmartScreen；不要从 Low 完整性目录运行（否则回收站可能失效），推荐安装到 `%LOCALAPPDATA%\Programs\whale-pet\`；运行时窗口始终置顶，不保存位置、只保存大小与自动开关注册表项；多显示器/不同 DPI 热切换未逐项验证。
+
 ## v1.2.0 — 2026-12-28
 
 ### 新增

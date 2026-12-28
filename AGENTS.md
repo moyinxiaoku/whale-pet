@@ -11,7 +11,7 @@
   3. 如果改动影响 exe：用 `powershell -ExecutionPolicy Bypass -File tools\build.ps1` 重新编译，实测启动与交互，更新 `README.md` 中的大小和 SHA-256。仅文档/版本记录改动时不要改 exe。
   4. `git add -A` 并提交，创建 annotated tag `vX.Y.Z`。
   5. 推送 `main` 和标签：`git push origin main`、`git push origin vX.Y.Z`。
-  6. 用 `gh release create vX.Y.Z "dist\大肥鱼桌宠.exe" --title "vX.Y.Z - 大肥鱼桌宠" --notes-file <对应更新说明> --verify-tag` 创建 GitHub Release，并附上 exe，确保每个版本都有可直接下载的成品。
+  6. 用 `gh release create vX.Y.Z "dist\大肥鱼桌宠.exe" --title "vX.Y.Z - 大肥鱼桌宠" --notes-file <对应更新说明> --verify-tag` 创建 GitHub Release，并附上 exe，确保每个版本都有可直接下载的成品。GitHub 会把中文附件名清洗为 `default.exe`；上传后请用 API 把附件重命名为 `DaFeiYuPet.exe`，并在 README 中写明附件名与哈希（v1.3.0 起）。
 - **完成标准**：`git status` 干净、本地 `HEAD` 与 `origin/main` 一致、同名 tag 和 GitHub Release 均存在并指向该提交。以上任何一项未完成，都不能对用户说“已上传/已完成”。
 - **禁止**：force push、移动或覆盖已经发布的 tag、把改动留在本地不推送、把任何 Token 或凭据写进仓库或提交历史。
 - 如果当前环境没有可用的 Git 或 GitHub 认证：先请用户完成授权（浏览器设备码或可用的凭据），不要把“以后再推”当作完成；授权后可继续发布。
@@ -27,7 +27,7 @@
 ## 发布操作清单
 
 1. 修改 `VERSION` 和 `CHANGELOG.md`；若涉及成品，运行 `tools\build.ps1` 并确认 exe 可启动、交互正常。
-2. 检查 `git diff`，保证没有把 `build/`、`assets/work/`、临时日志、凭据或 token 带进提交。
+2. 检查 `git diff`，保证没有把 `build/`、`assets/work/`、临时日志、凭据或 token 带进提交；`dist/` 的成品 exe 按既有约定随仓库跟踪。
 3. 提交（示例）：`git add -A; git commit -m "release: v1.0.1 ..."`。
 4. 打标签并推送：`git tag -a v1.0.1 -m "v1.0.1"`，然后 `git push origin main`、`git push origin v1.0.1`。
 5. 创建 Release：标题用 `v1.0.1 - 大肥鱼桌宠`，说明用该版本在 `CHANGELOG.md` 中的条目，附件为 `dist\大肥鱼桌宠.exe`。
@@ -37,9 +37,10 @@
 ## 其他约定
 
 - 运行环境以 Windows 为准；`tools/build.ps1` 为兼容 Windows PowerShell 5.1 保持纯 ASCII，修改时不要引入无 BOM 的非 ASCII 字符。
-- 本机运行与重建依赖：MinGW-w64（`D:\w64devkit\bin`）；只有 `-RebuildAssets` 才需要 Python 3 + Pillow + numpy。
+- 本机运行与重建依赖：v1.3.0 起只用 Windows 自带的 .NET Framework 4.x（`csc.exe`）重建；运行需要 Microsoft Edge WebView2 Runtime。不再需要 MinGW-w64；Python 3 + Pillow 仅用于可选的文档截图/拼图，不是构建依赖。
 - 重新编译前先退出桌宠，避免 exe 被占用导致链接失败。
 - 本机 GitHub 工具（持久保留）：`C:\Users\moyin\AppData\Local\Programs\GitHubTools\git\cmd\git.exe` 和 `C:\Users\moyin\AppData\Local\Programs\GitHubTools\gh\bin\gh.exe`；登录已保存在 Windows 凭据管理器（`gh auth status` 可查），不要撤销。若登录失效，用 `gh auth login --web` 按浏览器设备码重新授权。
 - 本机运行入口：桌面快捷方式 **大肥鱼桌宠** 指向安装副本 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe`。因为 `D:\Doubao` 带 Low 完整性标签，从该工作区的 `dist` 直接运行会导致回收站失效（API 成功但文件被永久删除）；重新构建后请把新的 `dist\大肥鱼桌宠.exe` 复制覆盖安装副本并重启，不要改回直接运行 `dist`。
-- 缩放偏好只保存在 `HKCU\Software\DaFeiYuPet\Zoom`（DWORD，50–200，默认 100）；改动缩放逻辑时不要新增配置文件或联网同步。仅调整文档/版本时不必重建 exe；如果改了动作、素材或 `src/` 下任何文件，需重建 exe，并用 `python tools\make_preview.py` 重新生成预览图和动作图，让 README 与 Release 附件保持同步。
+- 缩放偏好只保存在 `HKCU\Software\DaFeiYuPet\Zoom`（DWORD，50–200，默认 100），自动卖萌开关同键下的 `Auto`（DWORD，0/1，默认 1）；改动缩放/自动逻辑时不要新增配置文件或联网同步。仅调整文档/版本时不必重建 exe；如果改了 `web/`（页面、模型、素材、vendor）、`src/` 或 `tools/build.ps1`，必须重建 exe、重新安装副本并实测，更新 README 中的大小与 SHA-256；改动了交互或视觉后最好同时更新 `docs/preview.png`、`docs/gallery.jpg` 与 CHANGELOG，让 README 与 Release 附件保持同步。
+- Live2D 许可边界：`web/model/**` 是 CC BY-NC-SA 4.0（上善无形 → ZipZipPipe → 氵六青），`web/vendor/live2d-vendor.js` 来自 A8Chann（代码 MIT），`web/vendor/live2dcubismcore.min.js` 是 Live2D Inc. 的专有 Redistributable Code（仅可整体随应用分发，不得改许可或拆出单独售卖）；不要把这些文件错误标注为 MIT；不要新增未经授权的模型、贴图或动作。
 - 仓库是公开的：README 保留了“仅供个人非商业使用、角色与插画版权归原作者”的说明；不要新增未经授权的素材，也不要擅自更改许可声明。
