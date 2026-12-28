@@ -1,0 +1,42 @@
+# whale_pet 维护约定
+
+本文件是本项目对后续维护者（包括 AI 代理）的长期约定。只要改动本目录下的内容，就必须先读并遵守本文件。
+
+## 铁律：每次改动都要上传到 GitHub 并排好版本号
+
+- 项目地址：<https://github.com/moyinxiaoku/whale-pet>（公开仓库，默认分支 `main`，账号 `moyinxiaoku`）。
+- **任何改动**（代码、素材、图标、文案、README、文档、构建脚本，哪怕只有一行）都必须在同一次工作中完成下面整套发布，不能只改本地：
+  1. 按下面的规则递增 `VERSION` 里的版本号。
+  2. 在 `CHANGELOG.md` 最上方新增对应 `vX.Y.Z — YYYY-MM-DD` 的条目，写明改动和验证结果。
+  3. 如果改动影响 exe：用 `powershell -ExecutionPolicy Bypass -File tools\build.ps1` 重新编译，实测启动与交互，更新 `README.md` 中的大小和 SHA-256。仅文档/版本记录改动时不要改 exe。
+  4. `git add -A` 并提交，创建 annotated tag `vX.Y.Z`。
+  5. 推送 `main` 和标签：`git push origin main`、`git push origin vX.Y.Z`。
+  6. 用 `gh release create vX.Y.Z "dist\大肥鱼桌宠.exe" --title "vX.Y.Z - 大肥鱼桌宠" --notes-file <对应更新说明> --verify-tag` 创建 GitHub Release，并附上 exe，确保每个版本都有可直接下载的成品。
+- **完成标准**：`git status` 干净、本地 `HEAD` 与 `origin/main` 一致、同名 tag 和 GitHub Release 均存在并指向该提交。以上任何一项未完成，都不能对用户说“已上传/已完成”。
+- **禁止**：force push、移动或覆盖已经发布的 tag、把改动留在本地不推送、把任何 Token 或凭据写进仓库或提交历史。
+- 如果当前环境没有可用的 Git 或 GitHub 认证：先请用户完成授权（浏览器设备码或可用的凭据），不要把“以后再推”当作完成；授权后可继续发布。
+
+## 版本号规则（语义化版本）
+
+- 格式：`MAJOR.MINOR.PATCH`；`VERSION` 文件只写数字（例如 `1.0.0`），Git 标签和 Release 名带前缀 `v`（例如 `v1.0.0`）。
+- **PATCH +1**：缺陷修复、文案/文档/README 调整、小性能优化、不影响用法的维护改动（例如 `1.0.1`）。
+- **MINOR +1**：新增向后兼容的用户可见功能、交互或素材，PATCH 归零（例如 `1.1.0`）。
+- **MAJOR +1**：不兼容的改动，例如删除或改变已有操作方式、文件布局或配置约定（例如 `2.0.0`）。
+- 每次递增只选其中一级，不能跳号；v1.0.0 是当前基线。
+
+## 发布操作清单
+
+1. 修改 `VERSION` 和 `CHANGELOG.md`；若涉及成品，运行 `tools\build.ps1` 并确认 exe 可启动、交互正常。
+2. 检查 `git diff`，保证没有把 `build/`、`assets/work/`、临时日志、凭据或 token 带进提交。
+3. 提交（示例）：`git add -A; git commit -m "release: v1.0.1 ..."`。
+4. 打标签并推送：`git tag -a v1.0.1 -m "v1.0.1"`，然后 `git push origin main`、`git push origin v1.0.1`。
+5. 创建 Release：标题用 `v1.0.1 - 大肥鱼桌宠`，说明用该版本在 `CHANGELOG.md` 中的条目，附件为 `dist\大肥鱼桌宠.exe`。
+6. 验证远端：`git ls-remote --tags origin`、`gh release view v1.0.1`，并确认 `origin/main` 指向刚推送的提交。
+7. 如果为本次授权临时下载了便携工具：发布完记着撤销临时 OAuth Token、删除临时工具和令牌文件，不要留下指向临时目录的全局 Git 配置。Windows 凭据管理器里原有的 `moyinxiaoku` 旧凭据已失效，需要时按浏览器设备码重新授权。
+
+## 其他约定
+
+- 运行环境以 Windows 为准；`tools/build.ps1` 为兼容 Windows PowerShell 5.1 保持纯 ASCII，修改时不要引入无 BOM 的非 ASCII 字符。
+- 本机运行与重建依赖：MinGW-w64（`D:\w64devkit\bin`）；只有 `-RebuildAssets` 才需要 Python 3 + Pillow + numpy。
+- 重新编译前先退出桌宠，避免 exe 被占用导致链接失败。
+- 仓库是公开的：README 保留了“仅供个人非商业使用、角色与插画版权归原作者”的说明；不要新增未经授权的素材，也不要擅自更改许可声明。

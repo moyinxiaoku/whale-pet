@@ -6,6 +6,8 @@
 
 仓库里已经带了编译好的 [`dist/大肥鱼桌宠.exe`](dist/大肥鱼桌宠.exe)；制作这台电脑上也已启动验证，并放好了桌面快捷方式（快捷方式不在仓库中，需要时按下面的方法自己创建即可）。仓库地址：<https://github.com/moyinxiaoku/whale-pet>。
 
+**当前版本：v1.0.0**（2026-12-28）｜完整更新记录见 [`CHANGELOG.md`](CHANGELOG.md)。版本号遵循语义化版本；每次改动都会同步更新 `VERSION`、`CHANGELOG.md`，推送 `main` 并生成对应 tag 与 GitHub Release，维护约定见 [`AGENTS.md`](AGENTS.md)。
+
 ## 马上用
 
 - 直接双击仓库里的 [`dist/大肥鱼桌宠.exe`](dist/大肥鱼桌宠.exe)（本机已放在 `D:\Doubao\whale_pet\dist\`，桌面上也有快捷方式 **大肥鱼桌宠**）。
@@ -78,6 +80,7 @@
 
 ```
 whale_pet/
+├─ AGENTS.md / CHANGELOG.md / VERSION  ← 维护约定、更新日志、当前版本
 ├─ dist/大肥鱼桌宠.exe      ← 交付物，唯一需要保留的运行时文件
 ├─ README.md                ← 你正在看的说明
 ├─ docs/
@@ -86,7 +89,7 @@ whale_pet/
 │  └─ states.jpg            ← 四种状态图
 ├─ src/
 │  ├─ app.cpp               ← 全部程序逻辑（Win32 + GDI+ 解码 + 内嵌资源）
-│  ├─ app.rc / resource.h   ← 资源脚本：PNG、ICO、版本信息
+│  ├─ app.rc / resource.h   ← 资源脚本：PNG、ICO 资源
 │  └─ res/                  ← 生成的内嵌素材（pet/fx/bubble_00..12/app.ico）
 ├─ tools/
 │  ├─ build.ps1             ← 一键编译（可选 -RebuildAssets 连素材一起重建）
