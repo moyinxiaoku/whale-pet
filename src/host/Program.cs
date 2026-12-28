@@ -1,4 +1,4 @@
-// 大肥鱼桌宠 v1.4.0 host
+// 大肥鱼桌宠 v1.5.0 host
 // A tiny WinForms + WebView2 shell around the real Live2D c_0120 pet in web/.
 // The WebView2 SDK assemblies, native loader and web assets are embedded into the
 // single exe by tools/build.ps1; on first launch they are unpacked to LocalAppData.
@@ -46,7 +46,7 @@ namespace DaFeiYuPet
 
     internal static class Program
     {
-        internal const string Version = "1.4.0";
+        internal const string Version = "1.5.0";
         internal const string MutexName = "Local\\DaFeiYuPet.SingleInstance";
         internal const string AppTitle = "大肥鱼桌宠";
 
@@ -248,7 +248,7 @@ namespace DaFeiYuPet
 
     internal sealed class PetForm : Form
     {
-        private const int BaseW = 400, BaseH = 468, BaseX = 400, BaseY = 468;
+        private const int BaseW = 388, BaseH = 344, BaseX = 388, BaseY = 344;
         private const float BaseDpi = 96f;
         private const string HostUrl = "https://whale.local/index.html";
         private const string RegPath = @"Software\DaFeiYuPet";
@@ -312,6 +312,8 @@ namespace DaFeiYuPet
         private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")]
         private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
@@ -945,7 +947,7 @@ namespace DaFeiYuPet
             string credit =
                 Program.AppTitle + " v" + Program.Version + "\r\n\r\n" +
                 "用真实的 DS鲸鱼娘 c_0120 Live2D 模型做成的小桌宠。\r\n" +
-                "7 个动作、33 个表情/装扮；点她、拖她、Ctrl+滚轮缩放，右下角还能切歌和控制网易云 / QQ 音乐。\r\n" +
+                "7 个动作、33 个表情/装扮；点她、拖她、Ctrl+滚轮缩放。白板桌上的五只白瓷小碟可以切歌和控制网易云 / QQ 音乐。\r\n" +
                 "拖文件给她可以打开或“吃掉”（送进回收站）；右键她或者托盘图标可以打开菜单。\r\n\r\n" +
                 "模型：上善无形 → ZipZipPipe → 氵六青（Live2D 绑定）\r\n" +
                 "模型许可：CC BY-NC-SA 4.0（署名 · 非商业 · 相同方式共享）\r\n" +
@@ -1002,7 +1004,7 @@ namespace DaFeiYuPet
             return any;
         }
 
-        private static bool TryLaunch(string exe)
+        private static bool TryLaunch(string exe, bool minimized)
         {
             try
             {
@@ -1010,6 +1012,7 @@ namespace DaFeiYuPet
                 psi.FileName = exe;
                 psi.WorkingDirectory = Path.GetDirectoryName(exe);
                 psi.UseShellExecute = true;
+                if (minimized) psi.WindowStyle = ProcessWindowStyle.Minimized;
                 Process p = Process.Start(psi);
                 if (p != null) p.Dispose();
                 return true;
@@ -1137,64 +1140,83 @@ namespace DaFeiYuPet
             string herr;
             Dictionary<string, object> d = RunQQHelper("status", out herr);
             if (d == null) { err = herr; return; }
-            string helperErr = FieldString(d, "error");
-            if (helperErr == "not_running")
+            MusicWindowGuard guard = null;
+            try
             {
-                if (action == "query" || action == "source") return;
-                string exe = FindQQExe();
-                if (exe == null) { err = "还没找到 QQ 音乐，先把它打开吧～"; return; }
-                if (!TryLaunch(exe)) { err = "没能打开 QQ 音乐…"; return; }
-                bool ready = false;
-                for (int i = 0; i < 24; i++)
+                string helperErr = FieldString(d, "error");
+                if (helperErr == "not_running")
                 {
-                    Thread.Sleep(500);
-                    d = RunQQHelper("status", out herr);
-                    if (d != null && FieldString(d, "error") != "not_running") { ready = true; break; }
+                    if (action == "query" || action == "source") return;
+                    string exe = FindQQExe();
+                    if (exe == null) { err = "还没找到 QQ 音乐，先把它打开吧～"; return; }
+                    // 冷启动也保持最小化：先起守卫再启动，避免启动画面/主窗口抢到前台。
+                    guard = new MusicWindowGuard("QQMusic", "TXGuiFoundation", "桌面歌词", true, true);
+                    if (!TryLaunch(exe, true)) { err = "没能打开 QQ 音乐…"; return; }
+                    bool ready = false;
+                    for (int i = 0; i < 24; i++)
+                    {
+                        Thread.Sleep(500);
+                        d = RunQQHelper("status", out herr);
+                        if (d != null && FieldString(d, "error") != "not_running") { ready = true; break; }
+                    }
+                    if (!ready) { err = "QQ 音乐还在启动，稍等一下再点吧～"; return; }
+                    running = true;
+                    if (action == "toggle") action = "play";
                 }
-                if (!ready) { err = "QQ 音乐还在启动，稍等一下再点吧～"; return; }
-                running = true;
-                if (action == "toggle") action = "play";
-                else { playing = FieldBool(d, "playing"); return; }
-            }
-            else if (helperErr != "")
-            {
-                err = "QQ 音乐：" + helperErr;
-                return;
-            }
-            running = true;
-            if (action == "query" || action == "source")
-            {
-                playing = FieldBool(d, "playing");
-                return;
-            }
-            bool beforePlaying = FieldBool(d, "playing");
-            if (action == "toggle") action = beforePlaying ? "pause" : "play";
-            string herr2;
-            Dictionary<string, object> r = RunQQHelper(action, out herr2);
-            if (r == null) { err = herr2; return; }
-            string rerr = FieldString(r, "error");
-            bool ok = FieldBool(r, "ok");
-            playing = FieldBool(r, "playing");
-            running = rerr != "not_running";
-            // QQ updates its SMTC status a little while after a skip; poll briefly so
-            // the UI does not flip to "paused" while the new track is already starting.
-            if (ok)
-            {
-                bool wantPlaying = (action == "play") || ((action == "next" || action == "prev") && beforePlaying);
-                bool wantPaused = (action == "pause");
-                for (int i = 0; i < 4 && ((wantPlaying && !playing) || (wantPaused && playing)); i++)
+                else if (helperErr != "")
                 {
-                    Thread.Sleep(250);
-                    string he;
-                    Dictionary<string, object> sd = RunQQHelper("status", out he);
-                    if (sd == null) break;
-                    playing = FieldBool(sd, "playing");
+                    err = "QQ 音乐：" + helperErr;
+                    return;
                 }
+                else
+                {
+                    running = true;
+                }
+                if (action == "query" || action == "source")
+                {
+                    playing = FieldBool(d, "playing");
+                    return;
+                }
+                if (guard == null)
+                {
+                    IntPtr qh = FindMainWindow("QQMusic", "TXGuiFoundation", "桌面歌词");
+                    bool wasIconic = qh != IntPtr.Zero && IsIconic(qh);
+                    guard = new MusicWindowGuard("QQMusic", "TXGuiFoundation", "桌面歌词", wasIconic, true);
+                }
+                bool beforePlaying = FieldBool(d, "playing");
+                if (action == "toggle") action = beforePlaying ? "pause" : "play";
+                string herr2;
+                Dictionary<string, object> r = RunQQHelper(action, out herr2);
+                if (r == null) { err = herr2; return; }
+                string rerr = FieldString(r, "error");
+                bool ok = FieldBool(r, "ok");
+                playing = FieldBool(r, "playing");
+                running = rerr != "not_running";
+                // QQ updates its SMTC status a little while after a skip; poll briefly so
+                // the UI does not flip to "paused" while the new track is already starting.
+                if (ok)
+                {
+                    bool wantPlaying = (action == "play") || ((action == "next" || action == "prev") && beforePlaying);
+                    bool wantPaused = (action == "pause");
+                    for (int i = 0; i < 4 && ((wantPlaying && !playing) || (wantPaused && playing)); i++)
+                    {
+                        Thread.Sleep(250);
+                        string he;
+                        Dictionary<string, object> sd = RunQQHelper("status", out he);
+                        if (sd == null) break;
+                        playing = FieldBool(sd, "playing");
+                    }
+                }
+                if (!ok)
+                {
+                    if (rerr != "" && rerr != "not_running") err = "QQ 音乐：" + rerr;
+                    else err = "QQ 音乐没有响应，稍后再试试吧～";
+                }
+                Thread.Sleep(350);
             }
-            if (!ok)
+            finally
             {
-                if (rerr != "" && rerr != "not_running") err = "QQ 音乐：" + rerr;
-                else err = "QQ 音乐没有响应，稍后再试试吧～";
+                if (guard != null) guard.Dispose();
             }
         }
 
@@ -1367,38 +1389,41 @@ namespace DaFeiYuPet
             catch { }
         }
 
-        private struct MusicFocusState
-        {
-            public IntPtr PrevFg;
-            public IntPtr NetEaseHwnd;
-            public bool WasIconic;
-        }
-
-        private static IntPtr FindWindowByClass(string cls)
+        // 找音乐客户端的顶层主窗口。QQ 音乐的可见窗口里还有“桌面歌词”，按标题排除。
+        private static IntPtr FindMainWindow(string procName, string cls, string excludeTitle)
         {
             IntPtr found = IntPtr.Zero;
             try
             {
+                HashSet<uint> pids = new HashSet<uint>();
+                Process[] ps = Process.GetProcessesByName(procName);
+                for (int i = 0; i < ps.Length; i++)
+                {
+                    try { pids.Add((uint)ps[i].Id); } catch { }
+                    try { ps[i].Dispose(); } catch { }
+                }
+                if (pids.Count == 0) return IntPtr.Zero;
                 EnumWindows(delegate(IntPtr h, IntPtr l)
                 {
                     if (!IsWindowVisible(h)) return true;
+                    uint pid;
+                    GetWindowThreadProcessId(h, out pid);
+                    if (!pids.Contains(pid)) return true;
                     StringBuilder sb = new StringBuilder(128);
                     GetClassName(h, sb, sb.Capacity);
-                    if (sb.ToString() == cls) { found = h; return false; }
-                    return true;
+                    if (sb.ToString() != cls) return true;
+                    if (excludeTitle != null)
+                    {
+                        StringBuilder tb = new StringBuilder(256);
+                        GetWindowText(h, tb, tb.Capacity);
+                        if (tb.ToString().IndexOf(excludeTitle, StringComparison.Ordinal) >= 0) return true;
+                    }
+                    found = h;
+                    return false;
                 }, IntPtr.Zero);
             }
             catch { }
             return found;
-        }
-
-        private static MusicFocusState CaptureMusicFocus()
-        {
-            MusicFocusState st = new MusicFocusState();
-            st.PrevFg = GetForegroundWindow();
-            st.NetEaseHwnd = FindWindowByClass("OrpheusBrowserHost");
-            st.WasIconic = st.NetEaseHwnd != IntPtr.Zero && IsIconic(st.NetEaseHwnd);
-            return st;
         }
 
         private static void RestoreForeground(IntPtr target)
@@ -1421,35 +1446,72 @@ namespace DaFeiYuPet
             catch { }
         }
 
-        private static void RestoreMusicFocus(MusicFocusState st)
+        // 音乐命令期间在后台持续看守：网易云的 --webcmd 会把最小化的主窗口重新显示并抢前台；
+        // 这里在窗口露头的瞬间（约 30ms 轮询）把它按回最小化，再把前台还给操作前的窗口。
+        // 原本就正常显示的音乐窗口不强制最小化，只在它抢焦点时还原前台。
+        private sealed class MusicWindowGuard : IDisposable
         {
-            try
+            private readonly string procName;
+            private readonly string cls;
+            private readonly string excludeTitle;
+            private readonly bool keepMinimized;
+            private readonly IntPtr prevFg;
+            private volatile bool stop;
+            private Thread worker;
+
+            public MusicWindowGuard(string procName, string cls, string excludeTitle, bool keepMinimized, bool restoreFocus)
             {
-                // A minimized NetEase window is restored a moment after --webcmd returns.
-                // Watch briefly, tuck it back without activating, and put focus back where it was.
-                int rounds = st.WasIconic ? 12 : 2;
-                for (int i = 0; i < rounds; i++)
+                this.procName = procName;
+                this.cls = cls;
+                this.excludeTitle = excludeTitle;
+                this.keepMinimized = keepMinimized;
+                this.prevFg = restoreFocus ? GetForegroundWindow() : IntPtr.Zero;
+                this.stop = false;
+                this.worker = new Thread(this.Watch);
+                this.worker.IsBackground = true;
+                this.worker.Start();
+            }
+
+            private void Watch()
+            {
+                while (!stop)
                 {
-                    bool fixedSomething = false;
-                    if (st.WasIconic && st.NetEaseHwnd != IntPtr.Zero && !IsIconic(st.NetEaseHwnd))
+                    try
                     {
-                        ShowWindow(st.NetEaseHwnd, 7); // SW_SHOWMINNOACTIVE
-                        fixedSomething = true;
+                        IntPtr hwnd = FindMainWindow(procName, cls, excludeTitle);
+                        if (hwnd != IntPtr.Zero)
+                        {
+                            IntPtr fg = GetForegroundWindow();
+                            if (keepMinimized)
+                            {
+                                if (!IsIconic(hwnd))
+                                {
+                                    bool stole = (fg == hwnd);
+                                    ShowWindow(hwnd, 7); // SW_SHOWMINNOACTIVE：最小化但不激活
+                                    if (stole && prevFg != IntPtr.Zero) RestoreForeground(prevFg);
+                                }
+                                else if (fg == hwnd && prevFg != IntPtr.Zero)
+                                {
+                                    RestoreForeground(prevFg);
+                                }
+                            }
+                            else if (fg == hwnd && prevFg != IntPtr.Zero)
+                            {
+                                RestoreForeground(prevFg);
+                            }
+                        }
                     }
-                    if (st.PrevFg != IntPtr.Zero && st.PrevFg != st.NetEaseHwnd && GetForegroundWindow() != st.PrevFg)
-                    {
-                        RestoreForeground(st.PrevFg);
-                        fixedSomething = true;
-                    }
-                    if (fixedSomething && (!st.WasIconic || IsIconic(st.NetEaseHwnd)) && GetForegroundWindow() == st.PrevFg)
-                    {
-                        Thread.Sleep(150);
-                        if (!st.WasIconic || IsIconic(st.NetEaseHwnd)) break;
-                    }
-                    Thread.Sleep(150);
+                    catch { }
+                    Thread.Sleep(30);
                 }
             }
-            catch { }
+
+            public void Dispose()
+            {
+                stop = true;
+                try { if (worker != null) worker.Join(600); } catch { }
+                worker = null;
+            }
         }
 
         private void RunNetEase(string action, out bool running, out bool playing, out string err)
@@ -1458,59 +1520,79 @@ namespace DaFeiYuPet
             string exe = FindNetEaseExe();
             running = ProcessRunning("cloudmusic");
             playing = false;
-            bool sendsCommand = (action == "toggle" || action == "prev" || action == "next");
-            MusicFocusState focus = sendsCommand ? CaptureMusicFocus() : new MusicFocusState();
-            if (action == "query" || action == "source")
+            MusicWindowGuard guard = null;
+            try
             {
-                if (running) playing = ReadNetEasePlaying();
-                return;
-            }
-            if (!running)
-            {
-                if (exe == null) { err = "还没找到网易云音乐，先把它打开吧～"; return; }
-                if (!TryLaunch(exe)) { err = "没能打开网易云音乐…"; return; }
-                bool up = false;
-                for (int i = 0; i < 24; i++)
+                if (action == "query" || action == "source")
                 {
-                    Thread.Sleep(500);
-                    if (ProcessRunning("cloudmusic")) { up = true; break; }
-                }
-                if (!up) { err = "网易云音乐还在启动，稍等一下再点吧～"; return; }
-                Thread.Sleep(2500);
-                running = true;
-                if (action == "toggle") { SendNetEaseCmd(exe, "resume"); Thread.Sleep(500); playing = true; RestoreMusicFocus(focus); return; }
-                if (action == "prev" || action == "next")
-                {
-                    SendNetEaseCmd(exe, action == "prev" ? "previous" : "next");
-                    Thread.Sleep(500);
-                    playing = true;
-                    RestoreMusicFocus(focus);
+                    if (running) playing = ReadNetEasePlaying();
                     return;
                 }
-            }
-            running = true;
-            if (exe == null) { err = "找不到网易云音乐的程序位置…"; return; }
-            if (action == "toggle")
-            {
-                bool was = ReadNetEasePlaying();
-                SendNetEaseCmd(exe, was ? "pause" : "resume");
-                bool expected = !was;
-                bool got = was;
-                for (int i = 0; i < 24; i++)
+                if (exe == null)
                 {
-                    Thread.Sleep(250);
-                    got = ReadNetEasePlaying();
-                    if (got == expected) break;
+                    err = running ? "找不到网易云音乐的程序位置…" : "还没找到网易云音乐，先把它打开吧～";
+                    return;
                 }
-                playing = got;
+                if (!running)
+                {
+                    // 冷启动：先起看守再启动，让它以最小化方式出现，再发命令。
+                    guard = new MusicWindowGuard("cloudmusic", "OrpheusBrowserHost", null, true, true);
+                    if (!TryLaunch(exe, true)) { err = "没能打开网易云音乐…"; return; }
+                    bool up = false;
+                    for (int i = 0; i < 24; i++)
+                    {
+                        Thread.Sleep(500);
+                        if (ProcessRunning("cloudmusic")) { up = true; break; }
+                    }
+                    if (!up) { err = "网易云音乐还在启动，稍等一下再点吧～"; return; }
+                    Thread.Sleep(2500);
+                    running = true;
+                    if (action == "toggle")
+                    {
+                        SendNetEaseCmd(exe, "resume");
+                        Thread.Sleep(700);
+                        playing = ReadNetEasePlaying();
+                    }
+                    else
+                    {
+                        SendNetEaseCmd(exe, action == "prev" ? "previous" : "next");
+                        Thread.Sleep(900);
+                        playing = ReadNetEasePlaying();
+                    }
+                    Thread.Sleep(700);
+                    return;
+                }
+                running = true;
+                IntPtr hwnd = FindMainWindow("cloudmusic", "OrpheusBrowserHost", null);
+                bool wasIconic = hwnd != IntPtr.Zero && IsIconic(hwnd);
+                guard = new MusicWindowGuard("cloudmusic", "OrpheusBrowserHost", null, wasIconic, true);
+                if (action == "toggle")
+                {
+                    bool was = ReadNetEasePlaying();
+                    SendNetEaseCmd(exe, was ? "pause" : "resume");
+                    bool expected = !was;
+                    bool got = was;
+                    for (int i = 0; i < 24; i++)
+                    {
+                        Thread.Sleep(250);
+                        got = ReadNetEasePlaying();
+                        if (got == expected) break;
+                    }
+                    playing = got;
+                    Thread.Sleep(700);
+                }
+                else if (action == "prev" || action == "next")
+                {
+                    SendNetEaseCmd(exe, action == "prev" ? "previous" : "next");
+                    Thread.Sleep(900);
+                    playing = ReadNetEasePlaying();
+                    Thread.Sleep(600);
+                }
             }
-            else if (action == "prev" || action == "next")
+            finally
             {
-                SendNetEaseCmd(exe, action == "prev" ? "previous" : "next");
-                Thread.Sleep(600);
-                playing = ReadNetEasePlaying();
+                if (guard != null) guard.Dispose();
             }
-            RestoreMusicFocus(focus);
         }
 
         /* --------------------------- file drag & drop --------------------------- */

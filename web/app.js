@@ -1,4 +1,4 @@
-/* 大肥鱼桌宠 v1.4.0 · Live2D c_0120 控制器
+/* 大肥鱼桌宠 v1.5.0 · Live2D c_0120 控制器
    模型：DS鼠控版「大肥鱼」 c_0120（CC BY-NC-SA 4.0，非商业同人）
    Cubism Core 已随 web/vendor/live2dcubismcore.min.js 本地打包，运行时不联网。 */
 (function () {
@@ -170,12 +170,13 @@
     'maoshou', 'chuipaopao', 'chuipaopao1', 'chuipaopao2', 'chuipaopao3', 'chuipaopao4', 'chuipaopao5',
     'chuipaopao6', 'chuipaopao7', 'fangzhuoshang', 'love'];
 
-  /* v1.4.0：旧版学习桌 / 白板 / 桌上杂物不再作为底座显示，腾出位置给新音乐控制条。
-     这里只常隐静态桌椅；蛋包饭(Part119/121)和锤子箱(Part162)等动作道具不能常隐，
-     否则 Ketchup/Hammer 动作会缺道具，交由 PROP_ZERO 和动作参数在需要时显示。
-     通过部件 Id 取索引后每帧把不透明度压到 0（该模型没有独立的 Parts 字段，以 cdi3 为准）。 */
-  var DESK_PARTS = ['Part109', 'Part122', 'Part123', 'Part112', 'Part35', 'Part18', 'Part21', 'Part22',
-    'Part114', 'Part10', 'Part15', 'Part37'];
+  /* v1.5.0：重新露出 v1.3.0 的白板桌（Part18 桌布组1 挂在 Part35 下，Part109 是桌上的巴菲），
+     音乐按钮改成摆在桌面上的五只白瓷小碟。Part114 是白板上的画笔/橡皮/撤回图标组，
+     常隐它即可得到干净桌面；注意不能隐藏它的父部件 Part112 或 Part18 的父部件 Part35，
+     否则子部件的绘制会被一起压掉。Part122/123 点菜板、Part10/15 鼠标垫、Part37 键盘桌
+     是旧桌变体，常隐。Part119/121 蛋包饭、Part162 锤子箱等动作道具不能常隐，
+     仍交由 PROP_ZERO 和动作参数在需要时显示。 */
+  var DESK_PARTS = ['Part114', 'Part122', 'Part123', 'Part10', 'Part15', 'Part37'];
 
   /* ------------------------- 气泡 / 表情 ------------------------- */
   function hideBubble() {
@@ -440,22 +441,21 @@
 
       var source = { width: model.width, height: model.height };
       info.sourceW = source.width; info.sourceH = source.height;
-      // v1.4.0：人物放大到几乎占满窗口宽度，右侧与下侧基本不留透明边；
-      // 原来的学习桌已隐藏，窗口底部由音乐控制条铺满，因此“可见右下角”就等于窗口右下角。
-      // 以 400x468 逻辑窗口为基准，缩放（50%–200%）时整体等比放大/缩小。
-      // 旧布局（基准 fit=0.08522，position=(129.8,177.8)）可见人物 bbox≈(32..344, 42..320)，
-      // 现放大 1.256 倍并把人物底边落到 ~466、右边落到 ~396：fit=0.1070、position=(127, 287.5)。
+      // v1.5.0：恢复 v1.3.0 的白板桌，把窗口裁到“人物 + 桌子”的紧凑范围，音乐小碟摆在桌面上。
+      // 以 388x344 逻辑基准（DComp 四舍五入后实际 388x344）；保持 fit=0.1070 时，
+      // 人物+桌子的可见 bbox 在基准下约为 x 2..385、y 2..341，上下左右仅留 2~3px 透明边；
+      // 缩放（50%–200%）时由宿主等比改窗口，这里按 u 等比放置模型和桌面小碟。
       function layout() {
         var ww = Math.max(1, window.innerWidth), hh = Math.max(1, window.innerHeight);
         app.renderer.resize(ww, hh);
         info.width = ww; info.height = hh;
-        var u = Math.max(0.25, Math.min(ww / 400, hh / 468));
+        var u = Math.max(0.25, Math.min(ww / 388, hh / 344));
         document.documentElement.style.setProperty('--ui-scale', u.toFixed(4));
         var fit = 0.1070 * u;
         model.anchor.set(0.5, 0.5);
         model.scale.set(fit, fit);
-        model.position.set(127 * u, 287.5 * u);
-        info.layout = { u: u, fit: fit, x: 127 * u, y: 287.5 * u };
+        model.position.set(160 * u, 180.9 * u);
+        info.layout = { u: u, fit: fit, x: 160 * u, y: 180.9 * u };
       }
       layout();
       window.addEventListener('resize', layout);
