@@ -1,4 +1,4 @@
-/* 大肥鱼桌宠 v1.5.1 · Live2D c_0120 控制器
+/* 大肥鱼桌宠 v1.5.2 · Live2D c_0120 控制器
    模型：DS鼠控版「大肥鱼」 c_0120（CC BY-NC-SA 4.0，非商业同人）
    Cubism Core 已随 web/vendor/live2dcubismcore.min.js 本地打包，运行时不联网。 */
 (function () {
@@ -332,6 +332,35 @@
       showBubble(text, 2800);
     } else {
       showBubble(msg || '打不开这个呢…', 3800);
+    }
+  }
+
+  function shortArchiveName(name) {
+    name = String(name || '压缩文件');
+    return name.length > 24 ? (name.substring(0, 12) + '…' + name.substring(name.length - 9)) : name;
+  }
+  function formatBytes(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '0 B';
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1048576) return Math.round(n / 1024) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+  function onCompressStart(count) {
+    if (state.sleeping) return;
+    var text = count > 1 ? ('收到 ' + count + ' 个项目，正在打包压缩…') : '收到啦，正在打包压缩…';
+    showBubble(text, 60000);
+  }
+  /* 由宿主在 ZIP 打包结束后调用 */
+  function onCompressResult(ok, count, name, bytes, sourceBytes, msg) {
+    if (state.sleeping) return;
+    if (ok) {
+      var text = '压缩好啦：' + shortArchiveName(name) + '（' + count + ' 个文件，' + formatBytes(bytes) + '）';
+      showBubble(text, 4800);
+    } else {
+      var m = String(msg || '');
+      if (m.length > 28) m = m.substring(0, 28) + '…';
+      showBubble('压缩失败了…' + (m ? ('（' + m + '）') : ''), 4200);
     }
   }
 
@@ -739,6 +768,8 @@
     setDropHover: setDropHover,
     onOpenResult: onOpenResult,
     onDeleteResult: onDeleteResult,
+    onCompressStart: onCompressStart,
+    onCompressResult: onCompressResult,
     react: react,
     greet: function () { react('greet'); },
     home: function () { react('home'); },
@@ -799,6 +830,8 @@
           case 'dropHover': window.pet.setDropHover(!!d.on); break;
           case 'openResult': window.pet.onOpenResult(!!d.ok, d.count || 0, d.msg || ''); break;
           case 'deleteResult': window.pet.onDeleteResult(!!d.ok, d.count || 0, d.first || '', d.fails || 0, d.msg || ''); break;
+          case 'compressStart': window.pet.onCompressStart(d.count || 0); break;
+          case 'compressResult': window.pet.onCompressResult(!!d.ok, d.count || 0, d.name || '', d.bytes || 0, d.sourceBytes || 0, d.msg || ''); break;
           case 'musicState':
             music.source = d.source === 'qq' ? 'qq' : 'netease';
             music.playing = !!d.playing;

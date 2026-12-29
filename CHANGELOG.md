@@ -2,6 +2,27 @@
 
 本项目从 v1.0.0 起，每次改动都按语义化版本发布；每个版本都对应 GitHub 上同名的 tag 与 Release。版本号规则和发布流程见 [`AGENTS.md`](AGENTS.md)。
 
+## v1.5.2 — 2026-12-29
+
+### 新增与变更
+
+- **全新应用图标**：把原来的旧图标换成与当前 Live2D 模型一致的圆形蓝徽章头像（蓝发鲸鱼娘大头、白色女仆发饰、蓝底圆徽章，256×256 母版）。`src/res/app.ico` 含 16/24/32/48/64/128/256 七个尺寸帧，打包进 exe 后可作为桌面快捷方式、任务栏、托盘和窗口图标使用；`docs/icon.png` 同步导出一张 256×256 PNG 供 README 展示。图标画面取自 c_0120 模型预览，沿用模型整体 CC BY-NC-SA 4.0 的署名与非商业约定，未新增外部素材。
+- **拖放菜单新增「压缩文件」**：把一个或多个文件/文件夹拖到桌宠上，菜单从「打开 / 删除」变为「打开 / 🗜️ 压缩文件 / 删除」。压缩在宿主线程池执行，不阻塞页面动画；压缩期间气泡显示「收到啦，正在打包压缩…」，完成后显示「压缩好啦：<压缩包名>（N 个文件，大小）」，失败时显示「压缩失败了…（短原因）」，不会把原始文件或文件夹删掉。
+- **压缩规则**：ZIP 文件生成在**第一个被拖入项目所在的文件夹**里。单选文件时以文件名（去掉扩展名）命名，单选文件夹时以文件夹名命名；多选时以第一项命名。同名 `.zip` 已存在时自动改用 `name (2).zip`、`name (3).zip` 等，不覆盖旧文件。文件夹顶层保留自己的目录名，内部文件按原相对路径写入，**空目录也会保留**；隐藏文件会一并打包；不跟随符号链接/重解析点目录，防止误打包到目录外。同名文件条目会自动改名避免互相覆盖。ZIP 使用 UTF-8 文件名与 `CompressionLevel.Optimal`；不调用外部压缩程序、不联网、不加密、不删源文件。
+- **失败清理与提示**：打不开、无权限、被其他程序占用、路径过长或写入失败等错误会清理未完成的 ZIP，并用简短中文提示（如「有文件正在被其他程序使用」），不会留下半截压缩包；`CompressFilesAsync` 的日志记录 `compress start` / `compress done` 的条目数、原始字节、ZIP 字节、耗时、输出路径与错误。删除与打开路径保持 v1.5.1 原样，回收站语义未改。
+- **版本与文档**：`VERSION`、`src/host/Program.cs` 文件头与 `Version`、`web/app.js` 文件头、`tools/build.ps1` 构建注释统一升到 1.5.2；README 增加图标、拖放压缩说明、新的大小/哈希/资源数据与限制，`AGENTS.md` 增加图标与 ZIP 压缩维护约定。`docs/preview.png` 与 `docs/gallery.jpg` 的窗口内画面与 v1.5.0 相同，继续沿用暂停态实拍；本轮只新增 `docs/icon.png`。
+- **本轮范围**：按用户 m07994 的长期规则，本次为 PATCH 更新 `+0.0.1`；用户 m08349 要求的「设计并更换图标、压缩文件/文件夹（低内存/省空间）」已完成。未处理“默认不戴墨镜”，未改音乐控制与播放逻辑；遵循用户 m07818 不再做放歌测试。
+
+### 发布与验证
+
+- **构建**：最终 exe **4,651,008 字节**，SHA-256 `C22C8D543552BDCE5104E7296630D0513BA09D28DC165CEC8C7D722C59A6F614`，web zip 3,413,769 字节；安装副本 `%LOCALAPPDATA%\Programs\whale-pet\大肥鱼桌宠.exe` 与 dist 哈希一致。最终版以正常方式（不带测试环境变量、无 CDP 参数）启动成功，日志记录 `startup dpi=1.25 size=340x301 loc=1580,779` → `page ready` → `music qq query running=False playing=False`（PID 26132）；HKCU 偏好保持用户设置 `Zoom=70`、`Auto=0`、`MusicSource=qq`。
+- **功能验证所用构建**：以下压缩与图标验证在最终版前的功能等价构建（4,651,008 字节，SHA-256 `CF99489CC3ACBEA102F4F3C8A4813761BA59A565E4F5196F2F4132AF1F64AE41`）上完成；最终构建相对它只改了 `web/app.js` 文件头版本注释并重建。更早一次构建发现压缩错误提示仍显示英文系统路径，已把 `FriendlyZipError` 移到压缩的 catch 并恢复删除路径原提示后重测通过。
+- **图标验证**：`Icon.ExtractAssociatedIcon` 从最终 exe 提取 32×32 图标，与 `src/res/app.ico` 的 32 帧逐像素平均绝对差为 0.0；与旧图标预览差异 84.6，确认新图标已正确嵌入。新图标在 16/24/32/48/64/128/256 各帧预览可辨认。
+- **文件夹与多选压缩实测**：`v152_mix` 文件夹（6 个文件含中文名/空文件/嵌套目录、空目录 `empty_sub`，共 1,468 字节）拖入后点菜单中间项，日志 `drop menu: compress` → `compress done ok=True files=6 src=1468 zip=1232 ms=24 path=...\v152_mix (3).zip`；Python `zipfile` 校验 `testzip None`，条目含顶层目录、空目录、`sub/` 与 `sub/深层/`，解压后 6 个文件 SHA-256 与源完全一致、空目录存在。预先放置同名 `v152_mix.zip` 与 `v152_mix (2).zip` 验证了自动 ` (3)` 不覆盖。多选 `dragger_multi.exe` 拖两个文件 → `v152_multi\first.zip`（2 条目）；两个目录中的同名 `same.txt` → `same.zip` 内为 `same.txt` 与 `same (2).txt`；文件夹+文件混合 → `v152_mix (4).zip`（11 条目，7 个文件）。失败气泡截图 `build\v152_compress_fail3.png`，成功气泡截图 `build\v152_compress_ok_final.png`。
+- **单文件、空文件夹与失败清理实测**：`v152_single.txt` → `v152_single.zip`（158 字节，1 条目）；`v152_empty`（含 `nested_empty`）→ `v152_empty.zip`（244 字节，2 个目录项，files=0）；对独占锁定的 `v152_fail\locked.txt`（`CreateFileW` share=0）压缩 → `compress done ok=False files=0 src=0 zip=0 ms=7 path= err=有文件正在被其他程序使用`，失败后文件夹中只剩 `locked.txt`，无残留 ZIP。
+- **测试方式与约束**：用普通完整性目录 `%TEMP%\whale_v152_test\helper\` 中的拖放助手（单文件用单路径助手、多选用 `dragger_multi.exe`）模拟真实 OLE 拖放，再用 DPI-aware 鼠标事件点击菜单；测试进程以 `WHALE_PET_IDLE_PAUSE_SECONDS=0` 与 CDP 调试参数启动，只用于截图/调试，最后已停止并以正常方式重启。音乐客户端未启动、未播放测试；v1.5.2 运行内存未重新做长样本采样（只新增压缩逻辑与图标，运行时仍是同一 WebView2 配置）。
+- **磁盘占用实测（最终安装）**：安装副本目录 `%LOCALAPPDATA%\Programs\whale-pet\` 约 **9.61 MB / 69 个文件**；`%LOCALAPPDATA%\DaFeiYuPet\` 本机约 **36.8 MB / 351 个文件**（WebView2 profile 随使用变化）；仓库 `web/` 原始素材 5,226,093 字节 / 67 个文件（约 4.98 MB）。新增 ZIP 功能只在点压缩时使用 .NET 内置 `System.IO.Compression`，不新增常驻进程、不联网，常驻内存与 v1.5.1 同量级。
+
 ## v1.5.1 — 2026-12-28
 
 ### 新增与修复

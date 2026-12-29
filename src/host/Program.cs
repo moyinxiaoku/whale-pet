@@ -1,4 +1,4 @@
-// 大肥鱼桌宠 v1.5.1 host
+// 大肥鱼桌宠 v1.5.2 host
 // A tiny WinForms + WebView2 shell around the real Live2D c_0120 pet in web/.
 // The WebView2 SDK assemblies, native loader and web assets are embedded into the
 // single exe by tools/build.ps1; on first launch they are unpacked to LocalAppData.
@@ -46,7 +46,7 @@ namespace DaFeiYuPet
 
     internal static class Program
     {
-        internal const string Version = "1.5.1";
+        internal const string Version = "1.5.2";
         internal const string MutexName = "Local\\DaFeiYuPet.SingleInstance";
         internal const string AppTitle = "大肥鱼桌宠";
 
@@ -1889,6 +1889,7 @@ namespace DaFeiYuPet
             }
             else countText = "「" + ShortName(AggregateName(files)) + "」";
             menu.Items.Add(MakeItem("📂 打开 " + countText, delegate { Program.Log("drop menu: open"); menu.Hide(); OpenFilesAsync(files); }));
+            menu.Items.Add(MakeItem("🗜️ 压缩文件", delegate { Program.Log("drop menu: compress"); menu.Hide(); CompressFilesAsync(files); }));
             menu.Items.Add(MakeItem("🍚 删除 " + countText + "（送进回收站，喂大肥鱼）", delegate { Program.Log("drop menu: delete"); menu.Hide(); DeleteFilesAsync(files); }));
             // Never dispose a ToolStripDropDown synchronously from its own
             // Closed event: WinForms is still unwinding the item click and
@@ -2058,6 +2059,250 @@ namespace DaFeiYuPet
                 }
                 catch { }
             });
+        }
+
+        /* ------------------------- ZIP compression (v1.5.2) ------------------------- */
+        private void CompressFilesAsync(string[] files)
+        {
+            if (files == null || files.Length == 0) return;
+            string[] items = new string[files.Length];
+            Array.Copy(files, items, files.Length);
+            Program.Log("compress start n=" + items.Length);
+            SendRaw("{\"cmd\":\"compressStart\",\"count\":" + items.Length + "}");
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = false;
+                int count = 0;
+                long sourceBytes = 0;
+                long zipBytes = 0;
+                string archivePath = "";
+                string err = "";
+                Stopwatch sw = Stopwatch.StartNew();
+                try
+                {
+                    archivePath = CreateZipArchive(items, out count, out sourceBytes);
+                    ok = true;
+                    try { zipBytes = new FileInfo(archivePath).Length; } catch { }
+                }
+                catch (Exception ex)
+                {
+                    err = FriendlyZipError(ex);
+                }
+                sw.Stop();
+                Program.Log("compress done ok=" + ok + " files=" + count + " src=" + sourceBytes + " zip=" + zipBytes + " ms=" + sw.ElapsedMilliseconds + " path=" + archivePath + " err=" + err);
+                if (closing || IsDisposed) return;
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        SendRaw("{\"cmd\":\"compressResult\",\"ok\":" + (ok ? "true" : "false") + ",\"count\":" + count +
+                            ",\"bytes\":" + zipBytes + ",\"sourceBytes\":" + sourceBytes + ",\"name\":" + Js(Path.GetFileName(archivePath)) +
+                            ",\"path\":" + Js(archivePath) + ",\"ms\":" + sw.ElapsedMilliseconds + ",\"msg\":" + Js(err) + "}");
+                    });
+                }
+                catch { }
+            });
+        }
+
+        private static string CreateZipArchive(string[] items, out int fileCount, out long sourceBytes)
+        {
+            fileCount = 0;
+            sourceBytes = 0;
+            List<string> sources = new List<string>();
+            for (int i = 0; i < items.Length; i++)
+            {
+                string p = items[i];
+                if (string.IsNullOrEmpty(p)) continue;
+                try { if (File.Exists(p) || Directory.Exists(p)) sources.Add(p); } catch { }
+            }
+            if (sources.Count == 0) throw new FileNotFoundException("文件或文件夹已经不见啦");
+
+            string first = sources[0];
+            string baseDir = Path.GetDirectoryName(first);
+            if (string.IsNullOrEmpty(baseDir)) baseDir = Environment.CurrentDirectory;
+            bool firstIsDir = Directory.Exists(first);
+            string baseName = firstIsDir ? new DirectoryInfo(first).Name : Path.GetFileNameWithoutExtension(first);
+            if (string.IsNullOrEmpty(baseName)) baseName = Path.GetFileName(first);
+            baseName = SafeZipBaseName(baseName);
+            string zipPath = NextZipPath(baseDir, baseName);
+
+            FileStream fs = null;
+            ZipArchive archive = null;
+            try
+            {
+                fs = new FileStream(zipPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+                archive = new ZipArchive(fs, ZipArchiveMode.Create, false, Encoding.UTF8);
+                HashSet<string> rootNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> entryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < sources.Count; i++)
+                {
+                    string src = sources[i];
+                    bool isDir = Directory.Exists(src);
+                    string rawTop;
+                    if (isDir)
+                    {
+                        string trimmed = src.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        rawTop = Path.GetFileName(trimmed);
+                    }
+                    else
+                    {
+                        rawTop = Path.GetFileName(src);
+                    }
+                    if (string.IsNullOrEmpty(rawTop)) rawTop = "压缩文件";
+                    string top = UniqueRootName(rootNames, rawTop);
+                    if (isDir)
+                    {
+                        AddDirectoryEntries(archive, src, top, zipPath, entryNames, ref fileCount, ref sourceBytes);
+                    }
+                    else
+                    {
+                        string entryName = top;
+                        if (!entryNames.Add(entryName)) entryName = UniqueEntryName(entryNames, entryName);
+                        FileInfo fi = new FileInfo(src);
+                        archive.CreateEntryFromFile(src, entryName, CompressionLevel.Optimal);
+                        fileCount++;
+                        sourceBytes += fi.Length;
+                    }
+                }
+                archive.Dispose();
+                archive = null;
+                fs.Dispose();
+                fs = null;
+                return zipPath;
+            }
+            catch
+            {
+                if (archive != null) { try { archive.Dispose(); } catch { } }
+                if (fs != null) { try { fs.Dispose(); } catch { } }
+                try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                throw;
+            }
+        }
+
+        private static void AddDirectoryEntries(ZipArchive archive, string rootPath, string rootName, string zipPath,
+            HashSet<string> entryNames, ref int fileCount, ref long sourceBytes)
+        {
+            string rootFull = Path.GetFullPath(rootPath);
+            string rootTrim = rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string rootEntry = rootName + "/";
+            if (entryNames.Add(rootEntry)) archive.CreateEntry(rootEntry);
+
+            Stack<string> pending = new Stack<string>();
+            pending.Push(rootFull);
+            while (pending.Count > 0)
+            {
+                string dir = pending.Pop();
+                string relDir = dir.Length > rootTrim.Length
+                    ? dir.Substring(rootTrim.Length).TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    : "";
+                relDir = relDir.Replace('\\', '/');
+
+                string[] dirs;
+                try { dirs = Directory.GetDirectories(dir); }
+                catch (Exception ex) { throw new IOException("打不开文件夹：" + dir, ex); }
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    string sub = dirs[i];
+                    bool isLink = false;
+                    try { isLink = (File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0; } catch { }
+                    string subName = Path.GetFileName(sub);
+                    string rel = relDir.Length == 0 ? subName : relDir + "/" + subName;
+                    string entry = rootName + "/" + rel + "/";
+                    if (entryNames.Add(entry)) archive.CreateEntry(entry);
+                    if (!isLink) pending.Push(sub);
+                }
+
+                string[] files;
+                try { files = Directory.GetFiles(dir); }
+                catch (Exception ex) { throw new IOException("打不开文件夹：" + dir, ex); }
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string full = Path.GetFullPath(files[i]);
+                    if (string.Equals(full, zipPath, StringComparison.OrdinalIgnoreCase)) continue;
+                    string fname = Path.GetFileName(files[i]);
+                    string rel = relDir.Length == 0 ? fname : relDir + "/" + fname;
+                    string entry = rootName + "/" + rel;
+                    if (!entryNames.Add(entry)) entry = UniqueEntryName(entryNames, entry);
+                    FileInfo fi = new FileInfo(full);
+                    archive.CreateEntryFromFile(full, entry, CompressionLevel.Optimal);
+                    fileCount++;
+                    sourceBytes += fi.Length;
+                }
+            }
+        }
+
+        private static string SafeZipBaseName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "压缩文件";
+            char[] bad = Path.GetInvalidFileNameChars();
+            StringBuilder sb = new StringBuilder(name.Length);
+            for (int i = 0; i < name.Length; i++)
+            {
+                char c = name[i];
+                sb.Append(Array.IndexOf(bad, c) >= 0 ? '_' : c);
+            }
+            string s = sb.ToString().Trim().TrimEnd('.', ' ');
+            return s.Length == 0 ? "压缩文件" : s;
+        }
+
+        private static string FriendlyZipError(Exception ex)
+        {
+            if (ex is UnauthorizedAccessException) return "没有权限把压缩包写到这里";
+            if (ex is PathTooLongException) return "路径太长啦";
+            if (ex is FileNotFoundException || ex is DirectoryNotFoundException) return "文件或文件夹已经不见啦";
+            string m = ex.Message ?? "";
+            if (m.IndexOf("正由另一进程使用", StringComparison.Ordinal) >= 0 ||
+                m.IndexOf("being used by another process", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "有文件正在被其他程序使用";
+            if (m.IndexOf("拒绝访问", StringComparison.Ordinal) >= 0 ||
+                m.IndexOf("Access is denied", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "没有权限写入压缩包";
+            if (m.StartsWith("打不开文件夹", StringComparison.Ordinal)) return "有文件夹打不开";
+            if (m.Length > 36) m = m.Substring(0, 36) + "…";
+            return m;
+        }
+
+        private static string NextZipPath(string dir, string baseName)
+        {
+            string candidate = Path.Combine(dir, baseName + ".zip");
+            int n = 2;
+            while (File.Exists(candidate) || Directory.Exists(candidate))
+            {
+                candidate = Path.Combine(dir, baseName + " (" + n + ").zip");
+                n++;
+            }
+            return candidate;
+        }
+
+        private static string UniqueRootName(HashSet<string> used, string name)
+        {
+            string candidate = name;
+            int n = 2;
+            while (used.Contains(candidate.ToLowerInvariant()))
+            {
+                string ext = Path.GetExtension(name);
+                candidate = name.Substring(0, name.Length - ext.Length) + " (" + n + ")" + ext;
+                n++;
+            }
+            used.Add(candidate.ToLowerInvariant());
+            return candidate;
+        }
+
+        private static string UniqueEntryName(HashSet<string> used, string name)
+        {
+            int dot = name.LastIndexOf('.');
+            int slash = name.LastIndexOf('/');
+            string stem = dot > slash + 1 ? name.Substring(0, dot) : name;
+            string ext = dot > slash + 1 ? name.Substring(dot) : "";
+            int n = 2;
+            while (true)
+            {
+                string candidate = stem + " (" + n + ")" + ext;
+                if (used.Add(candidate)) return candidate;
+                n++;
+            }
         }
     }
 

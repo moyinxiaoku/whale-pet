@@ -1,32 +1,34 @@
 # 大肥鱼桌宠 · DeepSeek 鲸鱼娘 Live2D
 
-<p align="center"><img src="docs/preview.png" width="420" alt="透明窗口叠在桌面上的大肥鱼桌宠"></p>
+<p align="center"><img src="docs/icon.png" width="96" alt="大肥鱼桌宠圆形蓝徽章应用图标"> <img src="docs/preview.png" width="420" alt="透明窗口叠在桌面上的大肥鱼桌宠"></p>
 
-一只住在 Windows 桌面上的 DeepSeek 鲸鱼娘「大肥鱼」。**v1.5.1** 保留 v1.5.0 的白板桌五只白瓷小碟音乐键（网易云音乐、QQ 音乐、上一首、播放/暂停、下一首）和右下角放大站位，并补上**文件/文件夹的回收站删除**与**锁屏/离开桌面自动休眠**；**v1.3.0 起是真正的 Live2D Cubism 5 模型 c_0120**：8 个动作组、44 个表情/装扮，会自己卖萌、回应点击、被拖着走；把文件或文件夹拖给她，可以选择打开或送进回收站，删除时会端出一大碗米饭吃掉；大小可在 50%–200% 之间自由调整并记住偏好。
+一只住在 Windows 桌面上的 DeepSeek 鲸鱼娘「大肥鱼」。**v1.5.2** 换上了与当前模型一致的**圆形蓝徽章应用图标**，拖入文件或文件夹的菜单新增**「压缩文件」**，可直接把单选/多选的项目打成 ZIP；v1.5.1 的**文件/文件夹回收站删除**与**锁屏/离开桌面自动休眠**、v1.5.0 的白板桌五只白瓷小碟音乐键（网易云音乐、QQ 音乐、上一首、播放/暂停、下一首）都继续保留；**v1.3.0 起是真正的 Live2D Cubism 5 模型 c_0120**：8 个动作组、44 个表情/装扮，会自己卖萌、回应点击、被拖着走；大小可在 50%–200% 之间自由调整并记住偏好。
 
 > **非商业同人作品**。角色形象与 Live2D 模型版权归 **上善无形 / ZipZipPipe / 氵六青**，模型素材采用 **CC BY-NC-SA 4.0**，仅供个人非商业使用；本仓库不包含原始参考贴图之外的任何商业授权。详见 [版权与许可](#版权与许可)。
 
 ![功能拼图：白板小桌与五只瓷碟音乐键，展示待机、墨镜、爱心眼和挤番茄酱](docs/gallery.jpg)
 
 > 拼图顺序：默认表情（左上）、墨镜（右上）、爱心眼（左下）、挤番茄酱动作（右下）；四格均为白板小桌 + 五只瓷碟按钮，QQ 音乐选中且处于暂停态。上方预览与拼图都是 1920×1080、125% 缩放下透明窗口叠在文档渐变布景上的屏幕实拍，裁去了左侧布景文字与任务栏；桌宠实际运行时透明区域直接露出你的桌面。
+>
+> v1.5.2 更换了应用图标并新增拖放压缩，窗口内画面与 v1.5.0 相同，所以预览与拼图继续沿用当时的暂停态实拍；新图标见 `docs/icon.png` 与仓库页顶部。
 
 ---
 
 ## 下载与运行
 
-- **最新成品**：[GitHub Releases](https://github.com/moyinxiaoku/whale-pet/releases/latest)。v1.5.1 附件名为 `DaFeiYuPet.exe`，下载后即单文件成品；本仓库的 `dist/大肥鱼桌宠.exe` 与它是同一构建（GitHub 附件上传时使用了英文名）。
+- **最新成品**：[GitHub Releases](https://github.com/moyinxiaoku/whale-pet/releases/latest)。v1.5.2 附件名为 `DaFeiYuPet.exe`，下载后即单文件成品；本仓库的 `dist/大肥鱼桌宠.exe` 与它是同一构建（GitHub 附件上传时使用了英文名）。
 - **运行环境**：Windows 10 / 11 x64，系统自带 .NET Framework 4.x，以及 **Microsoft Edge WebView2 Runtime**（Windows 11 通常已自带；缺少时启动会弹窗提示，可从 [Microsoft WebView2 页面](https://developer.microsoft.com/microsoft-edge/webview2/) 安装）。不需要 Python、Node.js、Visual Studio 或管理员权限。
 - **启动**：把 exe 放到一个**普通本地目录**（例如 `%LOCALAPPDATA%\Programs\whale-pet\`）后双击。首次启动会把内嵌的 WebView2 SDK、页面和模型解压到 `%LOCALAPPDATA%\DaFeiYuPet\`，之后直接复用；壳程序从该目录加载，不写注册表以外的全局内容。
 - **不要放在带 Low 完整性标签的目录运行**（本次开发机的 `D:\Doubao` 就是这种目录）。在这种目录运行时，Windows 可能拒绝把文件移入回收站或降级处理；安装到 `%LOCALAPPDATA%\Programs\whale-pet\`（并从这里创建桌面快捷方式）即可正常工作。本机的桌面快捷方式「大肥鱼桌宠」已指向这个安装副本。
 - 单实例运行；重复启动会直接退出，不会再开一只。启动后出现在主屏右下角并保持置顶。
 - **不联网**：模型、Live2D 渲染库、Cubism Core、页面和图标全部在 exe 内，运行时不请求任何 CDN，也没有更新检查、统计或登录。
 
-### 文件校验（v1.5.1）
+### 文件校验（v1.5.2）
 
 ```text
 dist\大肥鱼桌宠.exe
-大小：4,472,832 字节
-SHA-256：18D2F7EF1A10A89CBA96D90BF78CE2F8F21948372F1DAA776FD830EF9993B639
+大小：4,651,008 字节
+SHA-256：C22C8D543552BDCE5104E7296630D0513BA09D28DC165CEC8C7D722C59A6F614
 ```
 
 Release 附件 `DaFeiYuPet.exe` 是同一个文件；下载后可对照哈希。
@@ -34,6 +36,12 @@ Release 附件 `DaFeiYuPet.exe` 是同一个文件；下载后可对照哈希。
 ---
 
 ## 能做什么
+
+### 新应用图标（v1.5.2）
+
+- 把原来偏线条感的旧图标，换成与当前 Live2D 模型一致的**圆形蓝底徽章头像**：蓝发鲸鱼娘、白色女仆发饰、蓝色渐变圆环，在桌面快捷方式、任务栏、托盘与 ALT+TAB 中一眼就能认出。
+- `src/res/app.ico` 含 16/24/32/48/64/128/256 七个尺寸帧，256×256 母版来自模型预览；`docs/icon.png` 是同一图标的 256×256 PNG。图标画面属于 c_0120 模型美术，仍按 **CC BY-NC-SA 4.0** 署名、非商业、相同方式共享，没有引入新的外部素材。
+- 图标只更换图形与资源，不改变体积策略：exe 仍为单文件内嵌资源，没有新增图标文件或运行时图标库。
 
 ### 真实的 Live2D，会自己换姿势
 
@@ -72,20 +80,24 @@ Release 附件 `DaFeiYuPet.exe` 是同一个文件；下载后可对照哈希。
 - 缩放后窗口会被收进当前显示器工作区；偏好写入 `HKCU\Software\DaFeiYuPet\Zoom`，重启后保持；自动卖萌的开关写入 `HKCU\Software\DaFeiYuPet\Auto`；音乐播放源写入同键下的 `MusicSource`。删除整个 `HKCU\Software\DaFeiYuPet` 键即可恢复默认。
 - 系统缩放变化会在下次启动时按新 DPI 重新计算；运行中改系统缩放不会即时重排窗口（重启即可）。
 
-### 拖文件或文件夹：打开，或者「吃掉」
+### 拖文件或文件夹：打开、压缩成 ZIP，或者「吃掉」
 
 把一个或多个文件/文件夹拖到她身上，会弹出一个小菜单：
 
 1. **打开**：文件用系统默认程序打开，文件夹用资源管理器打开（最多 20 项）。没有默认程序的文件类型（例如本机的 `.txt`）会弹出 Windows 的「打开方式」选择框。
-2. **删除（送进回收站，喂大肥鱼）**：文件移入 Windows 回收站（`Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile` 的 `SendToRecycleBin`），文件夹则整体移入回收站（`FileSystem.DeleteDirectory` 的 `SendToRecycleBin`，连同内部子文件/子目录）；随后她端出大碗米饭、拿筷子一口一口吃，5.2 秒后说「吃光啦！好满足～」。回收站里的文件/文件夹仍可还原。
-3. 点菜单外任意处取消。
+2. **🗜️ 压缩文件（v1.5.2 新增）**：把拖入的文件/文件夹打成一个 `.zip`，放在**第一个被拖入项目所在的文件夹**里，不删除原项目。压缩时气泡先显示「收到啦，正在打包压缩…」，完成后显示压缩包名、文件数与大小；失败会说明简短原因并清理半成品。
+3. **删除（送进回收站，喂大肥鱼）**：文件移入 Windows 回收站（`Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile` 的 `SendToRecycleBin`），文件夹则整体移入回收站（`FileSystem.DeleteDirectory` 的 `SendToRecycleBin`，连同内部子文件/子目录）；随后她端出大碗米饭、拿筷子一口一口吃，5.2 秒后说「吃光啦！好满足～」。回收站里的文件/文件夹仍可还原。
+4. 点菜单外任意处取消。
 
 说明与限制：
 
 - 文件和文件夹可以混合拖入；单次最多 20 项（一个文件夹按一项计，不拆开统计），超出会提示。
-- 打开/删除都在工作线程执行，不阻塞动画；成功/失败会有气泡提示。
+- 打开、压缩、删除都在工作线程执行，不阻塞动画；成功/失败会有气泡提示。
 - 干饭期间不响应点击和右键。
 - 删除文件夹是把整个目录送进回收站（不逐个删除内容）；从回收站还原时内部文件会一起恢复。仍需从普通完整性的安装副本运行，Low 完整性目录下回收站可能失效。
+- **ZIP 压缩规则**：单选题文件时以文件名（去掉扩展名）命名，单选文件夹时以文件夹名命名；多选时以第一项命名。目标同名 `.zip` 已存在时自动改用 `name (2).zip`、`name (3).zip`，不覆盖旧文件。文件夹保留顶层目录名与内部相对路径，**空目录也会写入**；隐藏文件一并打包；不跟随符号链接/重解析点目录。多个同名文件会自动改成 `name (2).txt` 这样的条目名。ZIP 使用 UTF-8 文件名和 `CompressionLevel.Optimal`；不调用外部压缩工具、不联网、不加密、不删除源文件，没有密码或分卷选项。
+- **压缩失败与限制**：文件被其他程序占用、无权限、磁盘写满或路径过长时，会清理未完成 ZIP 并提示原因（如「有文件正在被其他程序使用」），不会留下半截压缩包。原文件或文件夹超过 20 项时需分批；在只读位置无法生成压缩包。
+- 实测（本机安装副本，v1.5.2）：`v152_mix` 文件夹（6 个文件含中文名、0 字节文件、嵌套目录和 `empty_sub` 空目录，1,468 字节）压缩为 `v152_mix (3).zip`（1,232 字节，24 ms），`zipfile` 校验通过，解压后 6 个文件 SHA-256 与源一致且空目录存在；预置 `v152_mix.zip`、`v152_mix (2).zip` 后自动改名到 `(3)`。两个文件多选生成 `first.zip`；两个目录的同名 `same.txt` 在 ZIP 里自动变成 `same.txt` 与 `same (2).txt`；文件夹+文件混合生成 `v152_mix (4).zip`（11 个条目）。单文件生成 158 字节 ZIP，纯空文件夹也能生成含空目录项的小 ZIP。独占锁定的文件压缩失败时无残留 ZIP，气泡提示「压缩失败了…（有文件正在被其他程序使用）」。
 - 实测（本机安装副本，v1.5.1）：含子目录的 `v151_folder_recycle` 拖入后点删除，原目录消失、回收站中出现同名文件夹；`v151_folder_open` 点打开后资源管理器定位到该目录；单文件 `v151_single_file.txt` 删除后在回收站中、且成功触发「啊呜啊呜——干饭中！」吃米动画；一次删除的记录为 `delete done count=1 failed=0`。
 
 ### 右键菜单一览
@@ -109,19 +121,19 @@ Release 附件 `DaFeiYuPet.exe` 是同一个文件；下载后可对照哈希。
 
 ## 资源占用：先说清楚代价
 
-v1.5.1 仍是**真正的 Live2D 模型 + Chromium 内核（WebView2）**，没有为了音乐控制键或自动休眠再引入常驻进程；v1.3.0 起不再是 v1.2.0 的 600 KB 原生 GDI 小壳。画面和动作真实了，但内存也回到「现代 Web 运行时」的量级。以下是本机实测，不美化：
+v1.5.2 仍是**真正的 Live2D 模型 + Chromium 内核（WebView2）**，没有为了音乐控制键、自动休眠或 ZIP 压缩再引入常驻进程；v1.3.0 起不再是 v1.2.0 的 600 KB 原生 GDI 小壳。画面和动作真实了，但内存也回到「现代 Web 运行时」的量级。以下磁盘数据为 v1.5.2 最终安装实测，内存/CPU 沿用 v1.5.1 相同运行时配置的采样（v1.5.2 未改 WebView2 参数），不美化：
 
-| 项目 | v1.5.1 实测（本机） |
+| 项目 | v1.5.2 实测（本机） |
 |---|---|
-| exe | **4,472,832 字节（约 4.27 MB）**，单文件内嵌全部资源 |
-| 首次运行后 `%LOCALAPPDATA%\DaFeiYuPet\` | 本机实测约 **41.2 MB / 352 个文件**（WebView2 profile 随使用增长；解压出的 `qq_media.ps1` 2,646 字节、`web-*` 目录 5.22 MB / 67 个文件与日志也在其中） |
-| 安装副本目录 `%LOCALAPPDATA%\Programs\whale-pet\` | 约 **9.43 MB / 69 个文件**（exe 4.27 MB、WebView2 Loader、解压出的 67 个 web 文件 4.98 MB） |
-| 仓库中的 `web/` 原始素材 | 5,224,612 字节 / 67 个文件（约 4.98 MB）；其中 `c_0120.moc3` 2.12 MB、两张贴图 1.77 MB + 90 KB、44 个表情、8 个动作、vendor 渲染库 801 KB + Cubism Core 207 KB |
-| 稳态内存（宿主 + WebView2 全部进程） | 3 个进程合计：私有内存约 **399–401 MB**，工作集约 **203–396 MB**（随采样时刻/系统压力波动较大）；空闲挂起一次对照为私有约 **386.8 MB**、工作集约 **385.7 MB**，比睡前少约 10–13 MB |
-| 稳态 CPU | 约 **1.3 个 CPU 核心**（v1.5.0 同配置样本为 1.29–1.37 核；本机无独显、软件渲染）；空闲挂起时页面计时器停止，但未单独测长时间 CPU 平均值；按需查询 QQ 音乐状态时会短暂启动一次 PowerShell（约 0.8 秒） |
+| exe | **4,651,008 字节（约 4.44 MB）**，单文件内嵌全部资源（含新图标与 ZIP 压缩代码） |
+| 首次运行后 `%LOCALAPPDATA%\DaFeiYuPet\` | 本机最终实测约 **36.8 MB / 351 个文件**（WebView2 profile 随使用增长；解压出的 `qq_media.ps1` 2,646 字节、运行日志也在其中） |
+| 安装副本目录 `%LOCALAPPDATA%\Programs\whale-pet\` | 约 **9.61 MB / 69 个文件**（exe 4.44 MB、WebView2 Loader、解压出的 67 个 web 文件 4.98 MB） |
+| 仓库中的 `web/` 原始素材 | 5,226,093 字节 / 67 个文件（约 4.98 MB）；其中 `c_0120.moc3` 2.12 MB、两张贴图 1.77 MB + 90 KB、44 个表情、8 个动作、vendor 渲染库 801 KB + Cubism Core 207 KB |
+| 稳态内存（宿主 + WebView2 全部进程，沿用 v1.5.1 同配置采样） | 3 个进程合计：私有内存约 **399–401 MB**，工作集约 **203–396 MB**（随采样时刻/系统压力波动较大）；空闲挂起一次对照为私有约 **386.8 MB**、工作集约 **385.7 MB**，比睡前少约 10–13 MB |
+| 稳态 CPU（沿用 v1.5.1 同配置采样） | 约 **1.3 个 CPU 核心**（v1.5.0 同配置样本为 1.29–1.37 核；本机无独显、软件渲染）；空闲挂起时页面计时器停止，但未单独测长时间 CPU 平均值；按需查询 QQ 音乐状态时会短暂启动一次 PowerShell（约 0.8 秒） |
 | 进程数 | 3 个：宿主进程 + WebView2 浏览器进程 + 崩溃报告进程 |
 
-> 对比：v1.2.0 原生版约 4 MB 私有内存、14 MB 工作集、几乎 0 CPU，但它只能显示 v1.0 的平面贴图，**无法播 c_0120 的骨骼动作和 44 个表情**。真实 Live2D 必须接受这套运行时开销；这是当前方案下测到的最低内存配置，不是「比原生版更省」。v1.5.1 新增的离开桌面休眠只停掉页面与挂起 WebView2，能少约 10–13 MB 私有内存、让闲置动画不再跑，但不会把几百 MB 运行时大幅释放；峰值仍主要来自 WebView2，偶尔启动的 QQ 音乐辅助 PowerShell 会带来短时峰值。
+> 对比：v1.2.0 原生版约 4 MB 私有内存、14 MB 工作集、几乎 0 CPU，但它只能显示 v1.0 的平面贴图，**无法播 c_0120 的骨骼动作和 44 个表情**。真实 Live2D 必须接受这套运行时开销；这是当前方案下测到的最低内存配置，不是「比原生版更省」。v1.5.1 新增的离开桌面休眠只停掉页面与挂起 WebView2，能少约 10–13 MB 私有内存、让闲置动画不再跑，但不会把几百 MB 运行时大幅释放；v1.5.2 的图标与按需 ZIP 压缩没有增加常驻开销，峰值仍主要来自 WebView2，偶尔启动的 QQ 音乐辅助 PowerShell 或正在执行的 ZIP 压缩会带来短时峰值。
 
 **已做的省内存措施**（都在 `src/host/Program.cs` / `web/app.js` 里）：
 
@@ -129,6 +141,7 @@ v1.5.1 仍是**真正的 Live2D 模型 + Chromium 内核（WebView2）**，没�
 - 页面渲染分辨率 `resolution: 1`，帧率限制 30 FPS；模型渲染缓冲区只分配 64 MB；页面不加载任何外部字体或网络资源。
 - 全部资源打进 exe，按内容哈希只解压一次，旧版本目录启动时清理。
 - 音乐控制不轮询、不新增常驻进程：网易云状态只在点按钮或页面初始化时读取一次日志尾部；QQ 状态只在点按钮后按需调用一次辅助脚本。网易云日志读取与命令发送都在宿主线程池完成，不阻塞页面和动画。
+- ZIP 压缩用 .NET 内置的 `System.IO.Compression`，只在用户点「压缩文件」时在线程池执行，不常驻、不联网、不调用外部压缩程序；压缩完成后流与文件句柄立即释放，失败也会清理未完成文件。
 - 锁屏/断开或空闲 300 秒时进入休眠：页面先停掉 ticker、结束当前动作并隐藏叠加层，宿主隐藏 WebView2 与窗体后调用 `TrySuspendAsync()` 挂起页面，再触发一次垃圾回收；唤醒时恢复页面并让动画计时器跳过休眠时长。该机制不新增进程，也不改写用户偏好。
 
 **要更低 CPU 的取舍**：若你的机器更在意 CPU 而不是内存，可用环境变量 `WHALE_PET_BROWSER_ARGS` **整体替换**默认 Chromium 参数。本机实测去掉单进程/禁用 GPU 后（多进程 + GPU，`--enable-low-end-device-mode --disable-dev-shm-usage --no-sandbox --js-flags=--max-old-space-size=16 --optimize-for-size --disable-background-networking --mute-audio`），总工作集约 618 MB、私有约 506 MB，但 CPU 降到约 25% 单核；默认值优先照顾内存，所以保留低内存配置。改这个变量后内存会明显上升，不想折腾就用默认。
@@ -141,18 +154,18 @@ v1.5.1 仍是**真正的 Live2D 模型 + Chromium 内核（WebView2）**，没�
 whale_pet/
 ├─ dist/大肥鱼桌宠.exe      单文件成品（由 tools/build.ps1 生成）
 ├─ src/
-│  ├─ host/Program.cs       WinForms + WebView2 组合式渲染宿主：透明窗口、鼠标/滚轮/拖放（文件与文件夹）、菜单、托盘、缩放持久化、单实例、音乐控制（网易云 webcmd/elog、QQ SMTC）、锁屏/离开桌面休眠
-│  ├─ res/app.ico           应用图标
+│  ├─ host/Program.cs       WinForms + WebView2 组合式渲染宿主：透明窗口、鼠标/滚轮/拖放（文件与文件夹）、打开/ZIP 压缩/回收站删除菜单、托盘、缩放持久化、单实例、音乐控制（网易云 webcmd/elog、QQ SMTC）、锁屏/离开桌面休眠
+│  ├─ res/app.ico           应用图标（v1.5.2 圆形蓝徽章，含 16–256 多尺寸帧）
 │  └─ webview2/             WebView2 SDK 1.0.4443.33（Core DLL + native loader，内嵌进 exe）
 ├─ web/
-│  ├─ index.html / style.css / app.js    Live2D 页面、PIXI 舞台、气泡、点击/拖动/缩放、干饭表现、白板桌与五只瓷碟音乐键、sleep/wake 休眠钩子
+│  ├─ index.html / style.css / app.js    Live2D 页面、PIXI 舞台、气泡、点击/拖动/缩放、干饭表现、白板桌与五只瓷碟音乐键、压缩结果提示、sleep/wake 休眠钩子
 │  ├─ model/                c_0120 模型：moc3、2 张贴图、8 个动作、44 个表情、CDI/physics、原始 README 与 LICENSE
 │  ├─ vendor/               live2dcubismcore.min.js、live2d-vendor.js、A8Chann 的 LICENSE/NOTICE
 │  └─ assets/               图标等页面素材
 ├─ scripts/qq_media.ps1     QQ 音乐 SMTC 辅助脚本（纯 ASCII，构建时内嵌，运行时按需解压）
 ├─ tools/build.ps1          唯一构建脚本：打包 web → csc 编译 → 内嵌资源
 ├─ assets/source.jpg        用户最初提供的 640×640 参考图
-├─ docs/                    预览图 + 两份历史调研
+├─ docs/                    预览图、图标 PNG（icon.png）与两份历史调研
 ├─ CHANGELOG.md / VERSION / AGENTS.md
 ```
 
@@ -161,6 +174,7 @@ whale_pet/
 - **动作/表情实现**：`window.pet.action(name)` 触发 7 个动作之一；表情由 `window.pet.expression(name)` 设置；Idle 时用模型自带的 idle 动作。干饭（端碗、筷子、米粒）由 `app.js` 的 DOM/CSS 叠加层和 Web Animations 在模型上完成，不新增模型文件。
 - **音乐控制**：网易云音乐没有可用的 Windows SMTC，宿主改为启动 `cloudmusic.exe --webcmd=orpheus://<base64(JSON)>` 发送 `play` / `pause` / `next` / `previous`，并从 `%LOCALAPPDATA%\NetEase\CloudMusic\cloudmusic.elog` 尾部解码 `native播放state` 与 `onPlayEnd handle reason` 判断真实状态（日志写入有延迟，所以命令后会短暂轮询到状态变化或超时）；QQ 音乐只使用 SMTC，通过内嵌的 `qq_media.ps1` 操作，不向网易云发送媒体键。两个客户端在命令期间都由并行保护线程保持最小化（冷启动也使用最小化方式），宿主记录并恢复先前的前台窗口；QQ 音乐的「播放/暂停」先读取当前状态再决定发 Play 还是 Pause，并在结果显示滞后时重试几次。
 - **文件/文件夹拖放**：`Program.cs` 的 `WndProc` 处理 `WM_DROPFILES` 之外的 OLE 拖放；`GetFilesFromDrag` 接受实际存在的文件或目录，随后在工作线程里调用 Shell（文件默认程序/资源管理器）打开，或调用 `FileSystem.DeleteFile` / `FileSystem.DeleteDirectory` 的 `SendToRecycleBin` 移入回收站；结果通过 `postMessage` 回到页面弹气泡。
+- **ZIP 压缩（v1.5.2）**：同一份拖放菜单里新增 `🗜️ 压缩文件`。`CompressFilesAsync` 把项目数组复制一份后交给线程池，`CreateZipArchive` 用 .NET 自带的 `System.IO.Compression.ZipArchive` 在第一个项目所在目录写入新 ZIP：单选以文件名/文件夹名命名，多选以第一项命名，重名改用 `name (2).zip` 递增后缀并用 `FileMode.CreateNew` 防止并发覆盖；文件夹保留顶层目录、空目录和相对路径，重解析点目录跳过，同名条目加 ` (2)`；写入失败会释放流并删掉未完成 ZIP，`FriendlyZipError` 把常见异常翻译成简短中文。结果消息 `compressResult` 回到页面，由 `app.js` 的 `onCompressResult` 弹出压缩包名、文件数、大小或失败原因。整个过程不调用外部程序、不联网、不删除源文件。
 - **离开桌面休眠**：宿主在构造时注册 `WTSRegisterSessionNotification` 并启动 1 秒定时器；收到锁屏/断开通知立刻休眠，通过 `GetLastInputInfo` 判断键鼠空闲（默认 300 秒），启动和唤醒后有一个等于阈值的短暂宽限期。休眠/唤醒由后台串行循环执行：JS `sleep` → `CoreWebView2Controller.IsVisible = false` → `Hide()` → `TrySuspendAsync()`（最多等 1.5 秒）→ 一次 `GC.Collect()`；恢复时 `Show()` → `Resume()` → `IsVisible = true` → JS `wake`。锁屏/断开通知优先级高于空闲倒计时。
 - **单实例与退出**：命名 Mutex；退出时停止动画、释放 DComp/WebView2、移除托盘图标。
 
@@ -193,12 +207,13 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -SkipWebZip
 - **未签名 exe**：首次运行可能触发 SmartScreen 提示；请核对上面的 SHA-256 后选择「仍要运行」。
 - **回收站的限制**：从带 Low 完整性标签的目录运行、或回收站被策略禁用时，删除可能失败或降级为直接删除。请从 `%LOCALAPPDATA%\Programs\whale-pet\` 或普通目录运行；删除前会弹出确认菜单，不会在拖入时立即删除。
 - **文件夹删除的限制**：文件夹是整体移入回收站（不拆开逐项删除），还原时内部内容一起恢复；单次最多 20 项（文件与文件夹合计）；网络上不存在的路径、只读/被占用导致回收站操作失败时会弹气泡提示，不会回退成永久删除。
+- **ZIP 压缩的限制**：只生成标准 `.zip`，不支持密码、加密、分卷、7z/rar 或压缩级别调节；压缩包固定写在第一个被拖入项目所在目录，那里不可写或磁盘不足时会失败（不会改写到别处）。正在被占用的文件或无权限读取的目录会导致整个压缩失败并清理半成品，不会跳过出错项继续打包。选项里没有“压缩后删除源文件”，需要删除请单独点删除送进回收站。压缩不显示进度条，项目很大时气泡会停留在“正在打包压缩…”直到完成；同时拖入超过 20 项需分批。
 - **离开桌面休眠的限制**：默认 300 秒空闲才触发；锁屏/断开事件依赖系统 `WM_WTSSESSION_CHANGE`，本机用发送会话消息模拟验证，未做一次真实的物理锁屏/远程断开全流程；休眠只少约 10–13 MB 私有内存，不会关闭 WebView2 的几百 MB 运行时；`WHALE_PET_IDLE_PAUSE_SECONDS` 仅用于测试，正常启动不要设置。
 - **默认打开程序缺失**：本机 `.txt` 没有默认程序，会显示 Windows 的「打开方式」选择框；其他类型遵循系统默认关联。
 - **多显示器**：缩放/Save 以当前显示器工作区为边界；跨不同 DPI 显示器迁移窗口未做逐显示器热切换，重启后会按启动时 DPI 生成。相对位置偏好不保存（每次启动在右下角），只保存大小、自动卖萌开关和音乐播放源。
 - **窗口始终置顶**：不提供取消置顶；全屏独占游戏或 DRM 视频之上可能被盖住，退出全屏即可。
 - **表情一次一个**：菜单里的表情/装扮调用模型表情管理器，选中新的会替换旧的（不是多槽位同时叠加）；「恢复原样」可清除。
-- **测试范围**：以上交互在本机（1920×1080、125% 缩放、WebView2 159.0.4402.78、Windows 11）实测；其他分辨率/DPI/Windows 版本未逐一验证。交互测试采用 DPI-aware 屏幕抓拍 + 真实鼠标/键盘注入 + 应用日志 + 网易云日志/QQ SMTC 查询 + 回收站实查完成。v1.5.1 的休眠/唤醒用 `WHALE_PET_IDLE_PAUSE_SECONDS` 缩短阈值并发送 `WM_WTSSESSION_CHANGE` 模拟锁屏/解锁，文件夹删除与打开通过普通完整性目录中的拖放助手实测。
+- **测试范围**：以上交互在本机（1920×1080、125% 缩放、WebView2 159.0.4402.78、Windows 11）实测；其他分辨率/DPI/Windows 版本未逐一验证。交互测试采用 DPI-aware 屏幕抓拍 + 真实鼠标/键盘注入 + 应用日志 + 网易云日志/QQ SMTC 查询 + 回收站实查完成。v1.5.1 的休眠/唤醒用 `WHALE_PET_IDLE_PAUSE_SECONDS` 缩短阈值并发送 `WM_WTSSESSION_CHANGE` 模拟锁屏/解锁，文件夹删除与打开通过普通完整性目录中的拖放助手实测。v1.5.2 的压缩/图标验证在功能等价构建上完成（最终版只改了 `web/app.js` 文件头注释），用普通完整性目录中的拖放助手实测单选、多选、混合、空目录、重名与占用失败；图标通过提取 exe 关联图标与 `src/res/app.ico` 逐像素比对验证。v1.5.2 未重测音乐、未重新做长样本内存采样。
 
 ---
 
@@ -213,8 +228,8 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -SkipWebZip
 - **A8Chann 的整合代码与渲染适配器**：MIT（Copyright (c) 2026 A8Chann），美术部分 CC BY-NC-SA 4.0；见 [`web/vendor/LICENSE-A8Chann.txt`](web/vendor/LICENSE-A8Chann.txt)、[`web/vendor/NOTICE-A8Chann.md`](web/vendor/NOTICE-A8Chann.md)。
 - **Live2D Cubism Core**：`web/vendor/live2dcubismcore.min.js` 是 Live2D Inc. 的专有软件（© Live2D Inc.），按 [Live2D Proprietary Software License Agreement](https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html) 的 “Redistributable Code” 条款随本项目分发，**不是**开源代码，也不适用模型或 A8Chann 的许可。模型包自带的 `LICENSE` 写的是该模型包“不含 Core”，本仓库的独立 `web/vendor/` 另行内置了 Core，特此说明。
 - **Microsoft WebView2**：SDK 程序集与 Runtime 归 Microsoft 所有，按 Microsoft 许可使用；见 `src/webview2/`。
-- **本项目的宿主封装、界面交互与音乐控制代码**（`src/host/Program.cs`、`web/index.html`、`web/style.css`、`web/app.js`、`scripts/qq_media.ps1` 中的自写部分）：MIT；与第三方代码/美术相互独立，不改变它们的许可。
-- 本仓库对模型的使用方式：将公开的 c_0120 模型（moc3、贴图、动作、表情等）原样集成进桌面壳，没有修改骨骼、贴图或动作数据；新增的是窗口合成、输入、文件夹/消耗互动、缩放与页面 UI。角色与模型版权仍归原作者，若你二次分发或改编，请保留署名、注明修改、保持非商业与相同协议。
+- **本项目的宿主封装、界面交互、音乐控制与 ZIP 压缩代码**（`src/host/Program.cs`、`web/index.html`、`web/style.css`、`web/app.js`、`scripts/qq_media.ps1` 中的自写部分）：MIT；与第三方代码/美术相互独立，不改变它们的许可。
+- 本仓库对模型的使用方式：将公开的 c_0120 模型（moc3、贴图、动作、表情等）原样集成进桌面壳，没有修改骨骼、贴图或动作数据；新增的是窗口合成、输入、文件夹/消耗互动、缩放、页面 UI 与本地 ZIP 打包。应用图标（`src/res/app.ico`、`docs/icon.png`）取自 c_0120 模型预览并裁成圆徽章，按 CC BY-NC-SA 4.0 随模型美术署名使用。角色与模型版权仍归原作者，若你二次分发或改编，请保留署名、注明修改、保持非商业与相同协议。
 
 **图片来源**：用户最初提供的 640×640 同人参考图已保存为 `assets/source.jpg`，仅用于说明项目缘起；实际运行时显示的是上述 c_0120 Live2D 模型。
 
@@ -224,6 +239,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -SkipWebZip
 
 ## 更新记录
 
+- **v1.5.2**（2026-12-29）：更换圆形蓝徽章应用图标（16–256 多尺寸 ICO 嵌入 exe，`docs/icon.png` 供预览）；拖放菜单新增「压缩文件」，可把单选/多选的文件与文件夹打成 ZIP 放在第一项所在目录，支持嵌套目录、空目录、UTF-8 文件名、同名自动 ` (2)` 防覆盖，失败清理半成品并提示短原因；不动源文件、不联网、不新增常驻进程；README/AGENTS/CHANGELOG 同步更新。完整说明见 [`CHANGELOG.md`](CHANGELOG.md)。
 - **v1.5.1**（2026-12-28）：拖入的文件夹现在可以打开或整体送进回收站删除，单文件删除与干饭动画回归通过；锁屏/断开或空闲 300 秒自动休眠（停 ticker、隐藏 WebView2 与窗体、`TrySuspendAsync` 挂起页面），解锁/键鼠活动后恢复并补偿动画计时；默认版本号规则改为每次只加 `0.0.1`（用户 m07994 要求，“默认不戴墨镜”一项本轮未做）。完整说明见 [`CHANGELOG.md`](CHANGELOG.md)。
 - **v1.5.0**（2026-12-28）：恢复 v1.3.0 的模型自带白板小桌与巴菲杯，把音乐控制改成摆在桌上的五只白瓷小碟（网易云音乐、QQ 音乐、上一首、播放/暂停、下一首）；窗口基准收紧到 388×344，模型保持右下角放大站位；网易云与 QQ 音乐在启动和播放控制期间保持最小化、把前台还给原窗口，不再弹出或恢复客户端窗口；内嵌版本号、README、预览图和拼图同步更新。完整说明见 [`CHANGELOG.md`](CHANGELOG.md)。
 - **v1.4.0**（2026-12-28）：模型放大并贴住工作区右下角；旧白板学习桌替换为桌角音乐控制条，可切换网易云音乐 / QQ 音乐，支持上一首、播放/暂停、下一首，记住播放源；网易云用 `--webcmd` + `elog` 状态，最小化时控制后自动恢复前台与最小化；QQ 音乐用 SMTC 辅助脚本按需控制；补全 README、预览与拼图。完整说明见 [`CHANGELOG.md`](CHANGELOG.md)。
